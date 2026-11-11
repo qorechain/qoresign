@@ -206,6 +206,11 @@ jobs:
           target: ${{ matrix.target }}
           manylinux: ${{ matrix.manylinux }}
           args: --release --locked --out dist
+      - name: Own the wheel output again
+        # The manylinux container writes python/dist as root; the sdist step
+        # below runs on the host and must be able to write there.
+        if: matrix.sdist
+        run: sudo chown -R "$(id -u):$(id -g)" python/dist
       - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
         if: matrix.sdist
         with:
