@@ -264,4 +264,17 @@ export function defaultHdPath(index = 0, coinType = 118): string {
   return `m/44'/${coinType}'/${index}'/0'/0'`;
 }
 
+/**
+ * A public key whose t1 part is all zero can be forged and is refused by the network.
+ *
+ * This is the one key-acceptance predicate: `pqVerify` (and so every verifier
+ * built on it: proof of possession, signed messages, transactions, Sign In With
+ * QoreChain) and `buildRegisterPqKeyMessage` all call it.
+ */
+export function isDegeneratePqPublicKey(publicKey: Uint8Array): boolean {
+  if (publicKey.length !== ML_DSA_87_PUBLIC_KEY_LENGTH) return false;
+  for (let i = 32; i < publicKey.length; i++) if (publicKey[i] !== 0) return false;
+  return true;
+}
+
 export { toHex, fromHex };

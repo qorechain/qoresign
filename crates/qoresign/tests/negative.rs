@@ -1075,3 +1075,50 @@ fn message_address_mismatch() {
     let back: MessageSignature = serde_json::from_str(&json).unwrap();
     assert_eq!(back, eth_sig);
 }
+
+/// ML-DSA-87 signature that any public key with an all-zero t1 accepts: z = 0
+/// and no hints make w1 zero, so the challenge only hashes public data.
+fn forge_for_zero_t1(public_key: &[u8], message: &[u8]) -> Vec<u8> {
+    use sha3::digest::{ExtendableOutput, Update, XofReader};
+    use sha3::Shake256;
+    let shake = |parts: &[&[u8]]| {
+        let mut h = Shake256::default();
+        for p in parts {
+            h.update(p);
+        }
+        let mut out = [0u8; 64];
+        h.finalize_xof().read(&mut out);
+        out
+    };
+    let tr = shake(&[public_key]);
+    let mu = shake(&[&tr, &[0u8, 0u8], message]);
+    let c_tilde = shake(&[&mu, &[0u8; 1024]]);
+    let mut sig = c_tilde.to_vec();
+    for _ in 0..(7 * 256 / 2) {
+        sig.extend_from_slice(&[0, 0, 0x08, 0, 0x80]);
+    }
+    sig.extend_from_slice(&[0u8; 83]);
+    assert_eq!(sig.len(), ML_DSA_87_SIGNATURE_LENGTH);
+    sig
+}
+
+#[test]
+fn verifiers_refuse_an_all_zero_t1_key() {
+    let k = keys();
+    let mut degenerate = k.pq.public_key.clone();
+    degenerate[32..].fill(0);
+    let msg = b"any message";
+    let forged = forge_for_zero_t1(&degenerate, msg);
+    assert!(!pq_verify(&degenerate, msg, &forged));
+
+    let pop_msg = proof_of_possession_message(CHAIN_ID, &k.address, &degenerate).unwrap();
+    let pop = forge_for_zero_t1(&degenerate, &pop_msg);
+    assert!(!verify_proof_of_possession(CHAIN_ID, &k.address, &degenerate, &pop).unwrap());
+
+    // The same signature shape is refused for a key with a non-zero t1.
+    assert!(!pq_verify(
+        &k.pq.public_key,
+        msg,
+        &forge_for_zero_t1(&k.pq.public_key, msg)
+    ));
+}

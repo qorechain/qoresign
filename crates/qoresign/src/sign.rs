@@ -20,6 +20,8 @@ use core::str::FromStr;
 use k256::ecdsa::signature::hazmat::{PrehashSigner, PrehashVerifier};
 use k256::ecdsa::{Signature, SigningKey, VerifyingKey};
 use qorechain_pqc::mldsa::ml_dsa_87;
+
+use crate::registration::is_degenerate_pq_public_key;
 use sha2::{Digest, Sha256};
 
 use crate::errors::{require_length, Error, Result};
@@ -149,10 +151,12 @@ pub fn pq_sign(secret_key: &[u8], message: &[u8], hedged: bool) -> Result<Vec<u8
     sig.map_err(|e| Error::InvalidArgument(format!("ML-DSA-87 signing failed: {e}")))
 }
 
-/// ML-DSA-87 verification. Never panics; false on malformed input.
+/// ML-DSA-87 verification. Never panics; false on malformed input and for a
+/// public key the network refuses (see [`is_degenerate_pq_public_key`]).
 pub fn pq_verify(public_key: &[u8], message: &[u8], signature: &[u8]) -> bool {
     if public_key.len() != ML_DSA_87_PUBLIC_KEY_LENGTH
         || signature.len() != ML_DSA_87_SIGNATURE_LENGTH
+        || is_degenerate_pq_public_key(public_key)
     {
         return false;
     }

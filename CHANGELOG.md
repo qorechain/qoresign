@@ -4,6 +4,12 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ## [Unreleased]
 
+Proposed as 0.2.1.
+
+### Fixed
+
+- ML-DSA-87 verification (Rust `pq_verify`, Go `PqVerify`, TypeScript `pqVerify`, and the Python, Swift and Kotlin bindings over the Rust core) returns false for a public key whose `t1` part is all zero, the same key the network refuses and `buildRegisterPqKeyMessage` already refused. Every verifier built on it follows: proof of possession, the transaction layer, signed messages and Sign In With QoreChain. The check and the exact 2592-byte length check sit in one predicate (`is_degenerate_pq_public_key` / `IsDegeneratePqPublicKey` / `isDegeneratePqPublicKey`) shared by verifiers and builders.
+
 ## [0.2.0] - 2026-11-10
 
 Security details will be published separately.

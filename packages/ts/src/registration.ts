@@ -8,6 +8,7 @@ import { QoreSignError } from "./errors.js";
 import {
   ALGORITHM_ML_DSA_87,
   classicalKeyTypeFor,
+  isDegeneratePqPublicKey,
   ML_DSA_87_PUBLIC_KEY_LENGTH,
   parseAddress,
   type PqKeyPair,
@@ -57,12 +58,7 @@ export function verifyProofOfPossession(args: {
   return pqVerify(args.publicKey, proofOfPossessionMessage(args), args.proof);
 }
 
-/** A public key whose t1 part is all zero can be forged and is refused by the network. */
-export function isDegeneratePqPublicKey(publicKey: Uint8Array): boolean {
-  if (publicKey.length !== ML_DSA_87_PUBLIC_KEY_LENGTH) return false;
-  for (let i = 32; i < publicKey.length; i++) if (publicKey[i] !== 0) return false;
-  return true;
-}
+export { isDegeneratePqPublicKey };
 
 /**
  * Build `MsgRegisterPQCKeyV2` for `account`, with the proof of possession and

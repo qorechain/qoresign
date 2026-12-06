@@ -65,6 +65,10 @@ pub fn verify_proof_of_possession(
 }
 
 /// A public key whose t1 part is all zero can be forged and is refused by the network.
+///
+/// This is the one key-acceptance predicate: [`pq_verify`] (and so every
+/// verifier built on it: proof of possession, signed messages, transactions,
+/// Sign In With QoreChain) and the registration builder all call it.
 pub fn is_degenerate_pq_public_key(public_key: &[u8]) -> bool {
     public_key.len() == ML_DSA_87_PUBLIC_KEY_LENGTH && public_key[32..].iter().all(|&b| b == 0)
 }

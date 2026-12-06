@@ -141,9 +141,12 @@ func PqSign(secretKey, message []byte, hedged bool) ([]byte, error) {
 	return sig, nil
 }
 
-// PqVerify verifies an ML-DSA-87 signature. It returns false on malformed input and never panics.
+// PqVerify verifies an ML-DSA-87 signature. It returns false on malformed
+// input and for a public key the network refuses (see IsDegeneratePqPublicKey),
+// and never panics.
 func PqVerify(publicKey, message, signature []byte) (ok bool) {
-	if len(publicKey) != MLDSA87PublicKeyLength || len(signature) != MLDSA87SignatureLength {
+	if len(publicKey) != MLDSA87PublicKeyLength || len(signature) != MLDSA87SignatureLength ||
+		IsDegeneratePqPublicKey(publicKey) {
 		return false
 	}
 	defer func() {

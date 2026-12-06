@@ -51,6 +51,10 @@ func VerifyProofOfPossession(chainID, account string, publicKey, proof []byte) (
 
 // IsDegeneratePqPublicKey reports a public key whose t1 part is all zero: it
 // can be forged and is refused by the network.
+//
+// This is the one key-acceptance predicate: PqVerify (and so every verifier
+// built on it: proof of possession, signed messages, transactions, Sign In
+// With QoreChain) and BuildRegisterPqKeyMessage all call it.
 func IsDegeneratePqPublicKey(publicKey []byte) bool {
 	if len(publicKey) != MLDSA87PublicKeyLength {
 		return false

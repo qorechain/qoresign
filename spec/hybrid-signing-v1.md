@@ -76,7 +76,7 @@ The classical signature covers the extension; the ML-DSA-87 signature covers eve
 "qorechain-pqc-pop-v1|" + chain_id + "|" + algorithm_id + "|" + sender + "|" + lowercase_hex(public_key)
 ```
 
-The registration transaction itself is signed with the classical key only. A public key whose `t1` part (bytes 32 onward) is all zero is refused, because its signatures can be forged.
+The registration transaction itself is signed with the classical key only. A public key whose `t1` part (bytes 32 onward) is all zero is refused, because its signatures can be forged. Verifiers refuse such a key too: every ML-DSA-87 check (proof of possession, the transaction layer, signed messages and Sign In With QoreChain) returns false for it, whatever the signature.
 
 ## Other lanes
 

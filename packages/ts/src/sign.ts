@@ -23,6 +23,7 @@ import { requireLength } from "./bytes.js";
 import { QoreSignError } from "./errors.js";
 import {
   ALGORITHM_ML_DSA_87,
+  isDegeneratePqPublicKey,
   ML_DSA_87_PUBLIC_KEY_LENGTH,
   ML_DSA_87_SECRET_KEY_LENGTH,
   ML_DSA_87_SIGNATURE_LENGTH,
@@ -105,9 +106,16 @@ export function pqSign(secretKey: Uint8Array, message: Uint8Array, opts: { hedge
   return mldsa87.sign(secretKey, message, { hedged: opts.hedged === true });
 }
 
-/** ML-DSA-87 verification. Never throws on malformed input. */
+/**
+ * ML-DSA-87 verification. Never throws on malformed input; false for a public
+ * key the network refuses (see `isDegeneratePqPublicKey`).
+ */
 export function pqVerify(publicKey: Uint8Array, message: Uint8Array, signature: Uint8Array): boolean {
-  if (publicKey.length !== ML_DSA_87_PUBLIC_KEY_LENGTH || signature.length !== ML_DSA_87_SIGNATURE_LENGTH) {
+  if (
+    publicKey.length !== ML_DSA_87_PUBLIC_KEY_LENGTH ||
+    signature.length !== ML_DSA_87_SIGNATURE_LENGTH ||
+    isDegeneratePqPublicKey(publicKey)
+  ) {
     return false;
   }
   return mldsa87.verify(publicKey, message, signature);
