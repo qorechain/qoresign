@@ -4,6 +4,7 @@
 
 import json
 import re
+import warnings
 from datetime import datetime
 from pathlib import Path
 
@@ -271,16 +272,19 @@ def test_siwq(v, ctx):
         from_vector,
         "app.example.com",
         "a1b2c3d4e5",
+        chain_id,
         pq_public_key=pq.public_key,
-        chain_id=chain_id,
         now_ms=now_ms,
     )
     assert verified == parsed
 
-    def verify_code(signature, pq_public_key, now_ms, domain="app.example.com", nonce="a1b2c3d4e5", **kw):
+    def verify_code(signature, pq_public_key, now_ms, domain="app.example.com", nonce="a1b2c3d4e5", chain=chain_id):
         return error_code(
-            qs.verify_siwq, message, signature, domain, nonce, pq_public_key=pq_public_key, now_ms=now_ms, **kw
+            qs.verify_siwq, message, signature, domain, nonce, chain, pq_public_key=pq_public_key, now_ms=now_ms
         )
+
+    assert verify_code(from_vector, pq.public_key, now_ms, chain="") == "INVALID_ARGUMENT"
+    assert verify_code(from_vector, pq.public_key, now_ms, chain="qorechain-vladi") == "SIWQ_CHAIN_MISMATCH"
 
     assert verify_code(from_vector, pq.public_key, now_ms, domain="evil.example.com") == "SIWQ_DOMAIN_MISMATCH"
     assert verify_code(from_vector, pq.public_key, now_ms, nonce="zzzzzzzzzz") == "SIWQ_NONCE_MISMATCH"
@@ -309,7 +313,15 @@ def test_siwq_max_age(v, ctx):
 
     def verify_code(now_ms, **kw):
         return error_code(
-            qs.verify_siwq, message, signature, f["domain"], f["nonce"], pq_public_key=pq.public_key, now_ms=now_ms, **kw
+            qs.verify_siwq,
+            message,
+            signature,
+            f["domain"],
+            f["nonce"],
+            f["chainId"],
+            pq_public_key=pq.public_key,
+            now_ms=now_ms,
+            **kw,
         )
 
     # Without an expiration time the default maximum age is 600 seconds.
@@ -318,6 +330,16 @@ def test_siwq_max_age(v, ctx):
     assert verify_code(issued + 3_540_000, max_age_seconds=3600) is None
     assert verify_code(issued + 31_000, max_age_seconds=30) == "SIWQ_EXPIRED"
     assert verify_code(issued, max_age_seconds=0) == "INVALID_ARGUMENT"
+
+
+def test_passphrase_warning(v):
+    assert qs.passphrase_warning("") is None
+    assert "does not depend on the passphrase" in qs.passphrase_warning("extra words")
+    with pytest.warns(UserWarning, match="does not depend on the passphrase"):
+        qs.derive_classical_key(v["mnemonic"], qs.ClassicalKeyType.SECP256K1, passphrase="extra words")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        qs.derive_classical_key(v["mnemonic"], qs.ClassicalKeyType.SECP256K1)
 
 
 def test_message(v, ctx):

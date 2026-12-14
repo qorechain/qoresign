@@ -151,7 +151,7 @@ func TestSiwqSignAndVerify(t *testing.T) {
 	base := func() qoresign.VerifySiwqOptions {
 		return qoresign.VerifySiwqOptions{
 			Message: message, Signature: signature, Domain: "app.example.com", Nonce: "a1b2c3d4e5",
-			PqPublicKey: pq.PublicKey, Now: siwqNow,
+			ChainID: testChainID, PqPublicKey: pq.PublicKey, Now: siwqNow,
 		}
 	}
 
@@ -179,6 +179,7 @@ func TestSiwqSignAndVerify(t *testing.T) {
 			{"domain", func(o *qoresign.VerifySiwqOptions) { o.Domain = "evil.example" }, qoresign.CodeSiwqDomainMismatch},
 			{"nonce", func(o *qoresign.VerifySiwqOptions) { o.Nonce = "zzzzzzzzzz" }, qoresign.CodeSiwqNonceMismatch},
 			{"chain", func(o *qoresign.VerifySiwqOptions) { o.ChainID = "qorechain-vladi" }, qoresign.CodeSiwqChainMismatch},
+			{"no chain", func(o *qoresign.VerifySiwqOptions) { o.ChainID = "" }, qoresign.CodeInvalidArgument},
 			{"expired", func(o *qoresign.VerifySiwqOptions) { o.Now = time.Date(2026, 10, 27, 10, 10, 0, 0, time.UTC) }, qoresign.CodeSiwqExpired},
 			{"early", func(o *qoresign.VerifySiwqOptions) { o.Now = time.Date(2026, 10, 27, 9, 0, 0, 0, time.UTC) }, qoresign.CodeSiwqNotYetValid},
 			{"no skew", func(o *qoresign.VerifySiwqOptions) {
@@ -251,7 +252,7 @@ func TestSiwqSignAndVerify(t *testing.T) {
 		}
 	})
 
-	t.Run("applies a maximum age when there is no expirationTime", func(t *testing.T) {
+	t.Run("applies a maximum age", func(t *testing.T) {
 		f := siwqFields()
 		f.ExpirationTime = ""
 		msg := must(qoresign.CreateSiwqMessage(f))
@@ -281,10 +282,91 @@ func TestSiwqSignAndVerify(t *testing.T) {
 		if err := at(issued, -time.Second); errCode(err) != qoresign.CodeInvalidArgument {
 			t.Fatal(err)
 		}
-		// With expirationTime the maximum age does not apply.
+		// The maximum age also caps a message whose expirationTime is later.
 		o := base()
 		o.Now, o.MaxAge = issued.Add(9*time.Minute), 30*time.Second
+		if _, err := qoresign.VerifySiwq(o); errCode(err) != qoresign.CodeSiwqExpired {
+			t.Fatal(err)
+		}
+		o.Now = issued.Add(30 * time.Second)
 		must(qoresign.VerifySiwq(o))
+		// An expirationTime earlier than the maximum age still applies.
+		o.Now, o.MaxAge = issued.Add(10*time.Minute), time.Hour
+		if _, err := qoresign.VerifySiwq(o); errCode(err) != qoresign.CodeSiwqExpired {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("caps a long expirationTime at issuedAt plus the maximum age", func(t *testing.T) {
+		f := siwqFields()
+		f.ExpirationTime = "2027-10-27T10:00:00Z"
+		msg := must(qoresign.CreateSiwqMessage(f))
+		sig := must(qoresign.SignSiwq(qoresign.SignSiwqArgs{Message: msg, ClassicalKey: testClassical, PqKey: &pq}))
+		o := base()
+		o.Message, o.Signature = msg, sig
+		issued := time.Date(2026, 10, 27, 10, 0, 0, 0, time.UTC)
+		o.Now = issued.Add(10 * time.Minute)
+		must(qoresign.VerifySiwq(o))
+		for _, now := range []time.Time{issued.Add(10*time.Minute + time.Millisecond), issued.AddDate(0, 1, 0)} {
+			o.Now = now
+			if _, err := qoresign.VerifySiwq(o); errCode(err) != qoresign.CodeSiwqExpired {
+				t.Fatal(now, err)
+			}
+		}
+	})
+
+	t.Run("refuses a URI that is not on the domain", func(t *testing.T) {
+		signed := func(domain, uri string) qoresign.VerifySiwqOptions {
+			f := siwqFields()
+			f.Domain, f.URI = domain, uri
+			msg := must(qoresign.CreateSiwqMessage(f))
+			o := base()
+			o.Message, o.Domain = msg, domain
+			o.Signature = must(qoresign.SignSiwq(qoresign.SignSiwqArgs{Message: msg, ClassicalKey: testClassical, PqKey: &pq}))
+			return o
+		}
+		for _, uri := range []string{
+			"https://evil.example/login",
+			"https://app.example.com.evil.example/login",
+			"https://app.example.com@evil.example/login",
+			"https://user@app.example.com/login",
+			"urn:app.example.com",
+			"mailto:someone@app.example.com",
+		} {
+			if _, err := qoresign.VerifySiwq(signed("app.example.com", uri)); errCode(err) != qoresign.CodeSiwqDomainMismatch {
+				t.Errorf("%s: %v", uri, err)
+			}
+		}
+		must(qoresign.VerifySiwq(signed("app.example.com", "https://APP.example.com:8443/x")))
+		must(qoresign.VerifySiwq(signed("app.example.com:8443", "https://app.example.com:8443/login")))
+		if _, err := qoresign.VerifySiwq(signed("app.example.com:8443", "https://app.example.com/login")); errCode(err) != qoresign.CodeSiwqDomainMismatch {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("accepts only a bare host with an optional port as the domain", func(t *testing.T) {
+		for _, d := range []string{"app.example.com", "localhost:3000", "127.0.0.1", "[::1]:8080", "a-b.example"} {
+			f := siwqFields()
+			f.Domain = d
+			if got := must(qoresign.ParseSiwqMessage(must(qoresign.CreateSiwqMessage(f)))).Domain; got != d {
+				t.Errorf("%s: %s", d, got)
+			}
+		}
+		for _, d := range []string{
+			"https://app.example.com", "user@app.example.com", "app.example.com/login", "app.example.com?x=1",
+			"app.example.com#x", "app.example.com:99999", "app.example.com:", "-app.example.com", "app..example.com",
+			"app.example.com.", "",
+		} {
+			f := siwqFields()
+			f.Domain = d
+			if _, err := qoresign.CreateSiwqMessage(f); errCode(err) != qoresign.CodeSiwqMalformed {
+				t.Errorf("%q: %v", d, err)
+			}
+		}
+		text := strings.Replace(message, "https://app.example.com wants", "https://user@app.example.com wants", 1)
+		if _, err := qoresign.ParseSiwqMessage(text); errCode(err) != qoresign.CodeSiwqMalformed {
+			t.Fatal(err)
+		}
 	})
 
 	t.Run("works for eth-native accounts", func(t *testing.T) {
@@ -299,7 +381,7 @@ func TestSiwqSignAndVerify(t *testing.T) {
 			t.Fatal(sig.Classical.KeyType)
 		}
 		out := must(qoresign.VerifySiwq(qoresign.VerifySiwqOptions{
-			Message: msg, Signature: sig, Domain: "app.example.com", Nonce: "a1b2c3d4e5", PqPublicKey: ethPq.PublicKey, Now: siwqNow,
+			Message: msg, Signature: sig, Domain: "app.example.com", Nonce: "a1b2c3d4e5", ChainID: testChainID, PqPublicKey: ethPq.PublicKey, Now: siwqNow,
 		}))
 		if out.Address != ethAddr {
 			t.Fatal(out.Address)

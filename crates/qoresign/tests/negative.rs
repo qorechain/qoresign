@@ -439,7 +439,7 @@ fn siwq_verify(
     pq: Option<&[u8]>,
     edit: impl FnOnce(&mut VerifySiwqArgs<'_>),
 ) -> Result<SiwqFields> {
-    let mut args = VerifySiwqArgs::new(message, sig, "app.example.com", "a1b2c3d4e5", pq);
+    let mut args = VerifySiwqArgs::new(message, sig, "app.example.com", "a1b2c3d4e5", CHAIN_ID, pq);
     args.now_ms = parse_timestamp_ms(NOW);
     edit(&mut args);
     verify_siwq(&args)
@@ -463,8 +463,12 @@ fn siwq_checks() {
         "SIWQ_NONCE_MISMATCH"
     );
     assert_eq!(
-        code(siwq_verify(&msg, &sig, pq, |a| a.chain_id = Some("qorechain-vladi"))),
+        code(siwq_verify(&msg, &sig, pq, |a| a.chain_id = "qorechain-vladi")),
         "SIWQ_CHAIN_MISMATCH"
+    );
+    assert_eq!(
+        code(siwq_verify(&msg, &sig, pq, |a| a.chain_id = "")),
+        "INVALID_ARGUMENT"
     );
     assert_eq!(
         code(siwq_verify(&msg, &sig, pq, |a| a.now_ms =
@@ -551,7 +555,7 @@ fn siwq_max_age() {
     let at = |t: &'static str| move |a: &mut VerifySiwqArgs<'_>| a.now_ms = parse_timestamp_ms(t);
     let code = |r: Result<SiwqFields>| r.unwrap_err().code();
 
-    // Without expirationTime the default maximum age is 10 minutes.
+    // The default maximum age is 10 minutes.
     assert_eq!(SIWQ_DEFAULT_MAX_AGE_SECONDS, 600);
     assert!(siwq_verify(&msg, &sig, pq, at("2026-10-27T10:10:00Z")).is_ok());
     assert_eq!(
@@ -578,14 +582,157 @@ fn siwq_max_age() {
         );
     }
 
-    // With expirationTime the maximum age does not apply.
+    // The maximum age also caps a message whose expirationTime is later.
     let with_exp = create_siwq_message(&siwq_fields(&k.address)).unwrap();
     let with_exp_sig = sign_siwq(&with_exp, &k.classical, Some(&k.pq), false).unwrap();
+    assert_eq!(
+        code(siwq_verify(&with_exp, &with_exp_sig, pq, |a| {
+            a.now_ms = parse_timestamp_ms("2026-10-27T10:09:00Z");
+            a.max_age_seconds = 30;
+        })),
+        "SIWQ_EXPIRED"
+    );
     assert!(siwq_verify(&with_exp, &with_exp_sig, pq, |a| {
-        a.now_ms = parse_timestamp_ms("2026-10-27T10:09:00Z");
+        a.now_ms = parse_timestamp_ms("2026-10-27T10:00:30Z");
         a.max_age_seconds = 30;
     })
     .is_ok());
+    // An expirationTime earlier than the maximum age still applies.
+    assert_eq!(
+        code(siwq_verify(&with_exp, &with_exp_sig, pq, |a| {
+            a.now_ms = parse_timestamp_ms("2026-10-27T10:10:00Z");
+            a.max_age_seconds = 3600;
+        })),
+        "SIWQ_EXPIRED"
+    );
+
+    // A long expirationTime is capped at issuedAt plus the maximum age.
+    let mut long = siwq_fields(&k.address);
+    long.expiration_time = Some("2027-10-27T10:00:00Z".into());
+    let long_msg = create_siwq_message(&long).unwrap();
+    let long_sig = sign_siwq(&long_msg, &k.classical, Some(&k.pq), false).unwrap();
+    assert!(siwq_verify(&long_msg, &long_sig, pq, at("2026-10-27T10:10:00Z")).is_ok());
+    for t in ["2026-10-27T10:10:00.001Z", "2026-11-27T10:00:00Z"] {
+        assert_eq!(
+            code(siwq_verify(&long_msg, &long_sig, pq, at(t))),
+            "SIWQ_EXPIRED",
+            "{t}"
+        );
+    }
+}
+
+#[test]
+fn siwq_uri_must_be_on_the_domain() {
+    let k = keys();
+    let pq = Some(k.pq.public_key.as_slice());
+    let check = |domain: &str, uri: &str| -> Result<SiwqFields> {
+        let mut f = siwq_fields(&k.address);
+        f.domain = domain.into();
+        f.uri = uri.into();
+        let msg = create_siwq_message(&f).unwrap();
+        let sig = sign_siwq(&msg, &k.classical, Some(&k.pq), false).unwrap();
+        let mut args = VerifySiwqArgs::new(&msg, &sig, domain, "a1b2c3d4e5", CHAIN_ID, pq);
+        args.now_ms = parse_timestamp_ms(NOW);
+        verify_siwq(&args)
+    };
+    for uri in [
+        "https://evil.example/login",
+        "https://app.example.com.evil.example/login",
+        "https://app.example.com@evil.example/login",
+        "https://user@app.example.com/login",
+        "urn:app.example.com",
+        "mailto:someone@app.example.com",
+    ] {
+        assert_eq!(
+            check("app.example.com", uri).unwrap_err().code(),
+            "SIWQ_DOMAIN_MISMATCH",
+            "{uri}"
+        );
+    }
+    assert!(check("app.example.com", "https://APP.example.com:8443/x").is_ok());
+    assert!(check("app.example.com:8443", "https://app.example.com:8443/login").is_ok());
+    assert_eq!(
+        check("app.example.com:8443", "https://app.example.com/login")
+            .unwrap_err()
+            .code(),
+        "SIWQ_DOMAIN_MISMATCH"
+    );
+}
+
+#[test]
+fn siwq_domain_is_a_bare_host() {
+    let k = keys();
+    for d in [
+        "app.example.com",
+        "localhost:3000",
+        "127.0.0.1",
+        "[::1]:8080",
+        "a-b.example",
+    ] {
+        let mut f = siwq_fields(&k.address);
+        f.domain = d.into();
+        let msg = create_siwq_message(&f).unwrap();
+        assert_eq!(parse_siwq_message(&msg).unwrap().domain, d);
+    }
+    for d in [
+        "https://app.example.com",
+        "user@app.example.com",
+        "app.example.com/login",
+        "app.example.com?x=1",
+        "app.example.com#x",
+        "app.example.com:99999",
+        "app.example.com:",
+        "-app.example.com",
+        "app..example.com",
+        "app.example.com.",
+        "",
+    ] {
+        let mut f = siwq_fields(&k.address);
+        f.domain = d.into();
+        assert_eq!(
+            create_siwq_message(&f).unwrap_err().code(),
+            "SIWQ_MALFORMED",
+            "{d}"
+        );
+    }
+    let text = create_siwq_message(&siwq_fields(&k.address))
+        .unwrap()
+        .replace(
+            "https://app.example.com wants",
+            "https://user@app.example.com wants",
+        );
+    assert_eq!(
+        parse_siwq_message(&text).unwrap_err().code(),
+        "SIWQ_MALFORMED"
+    );
+}
+
+#[test]
+fn passphrase_does_not_reach_the_canonical_pq_key() {
+    let plain = derive_classical_key_at(
+        MNEMONIC,
+        ClassicalKeyType::Secp256k1,
+        &default_classical_path(ClassicalKeyType::Secp256k1, 0),
+        "",
+    )
+    .unwrap();
+    let with_phrase = derive_classical_key_at(
+        MNEMONIC,
+        ClassicalKeyType::Secp256k1,
+        &default_classical_path(ClassicalKeyType::Secp256k1, 0),
+        "extra words",
+    )
+    .unwrap();
+    assert_ne!(plain.public_key, with_phrase.public_key);
+    let address = address_from_public_key(&with_phrase.public_key, ClassicalKeyType::Secp256k1)
+        .unwrap()
+        .bech32;
+    let a = derive_canonical_pq_key(MNEMONIC, &address).unwrap();
+    let b = derive_canonical_pq_key(MNEMONIC, &address).unwrap();
+    assert_eq!(a.public_key, b.public_key);
+    assert_eq!(passphrase_warning(""), None);
+    assert_eq!(passphrase_warning("extra words"), Some(PASSPHRASE_WARNING));
+    assert!(PASSPHRASE_WARNING.contains("does not depend on the passphrase"));
 }
 
 #[test]

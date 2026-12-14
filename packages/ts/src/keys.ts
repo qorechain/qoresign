@@ -146,17 +146,38 @@ function checkMnemonic(mnemonic: string): string {
   return normalized;
 }
 
-/** Derive the classical key at `path` (BIP-32/BIP-44) from a BIP-39 mnemonic. */
+/** Text of the warning {@link deriveClassicalKey} gives when it is passed a BIP-39 passphrase. */
+export const PASSPHRASE_WARNING =
+  "a BIP-39 passphrase changes only the classical key and its address; the canonical ML-DSA-87 key " +
+  "(deriveCanonicalPqKey) is derived from the mnemonic and the address and does not depend on the passphrase, " +
+  "so anyone with the mnemonic alone can derive it for that address";
+
+let passphraseWarned = false;
+
+/**
+ * Derive the classical key at `path` (BIP-32/BIP-44) from a BIP-39 mnemonic.
+ *
+ * `passphrase` (the BIP-39 passphrase) changes the classical key and so the
+ * address. It does not protect the canonical ML-DSA-87 key: that key is
+ * derived from the mnemonic and the address only (see
+ * {@link deriveCanonicalPqKey}). A non-empty passphrase logs
+ * {@link PASSPHRASE_WARNING} with `console.warn`, once per process.
+ */
 export function deriveClassicalKey(args: {
   mnemonic: string;
   type?: ClassicalKeyType;
   /** Account index on the default path; ignored when `path` is set. */
   index?: number;
   path?: string;
+  /** BIP-39 passphrase. Changes the classical key and address only, not the canonical ML-DSA-87 key. */
   passphrase?: string;
 }): ClassicalKey {
   const type = args.type ?? "secp256k1";
   const seed = mnemonicToSeedSync(checkMnemonic(args.mnemonic), args.passphrase ?? "");
+  if (args.passphrase && !passphraseWarned) {
+    passphraseWarned = true;
+    console.warn(`qoresign: ${PASSPHRASE_WARNING}`);
+  }
   const node = HDKey.fromMasterSeed(seed).derive(args.path ?? CLASSICAL_PATHS[type](args.index ?? 0));
   if (!node.privateKey) throw new QoreSignError("INVALID_ARGUMENT", "derivation produced no private key");
   return classicalKeyFromPrivate(node.privateKey, type);
@@ -186,6 +207,11 @@ export const CANONICAL_DERIVATION_DOMAIN = "qorechain:pqc:v1";
  * wallet using it signs with the key that is already registered for the
  * account. The key is bound to the address: the same mnemonic gives a
  * different key for every account.
+ *
+ * The key does not depend on a BIP-39 passphrase. A passphrase passed to
+ * {@link deriveClassicalKey} changes only the classical key and the address;
+ * anyone who has the mnemonic and knows the address can derive this key
+ * without the passphrase.
  */
 export function deriveCanonicalPqKey(args: { mnemonic: string; address: string }): PqKeyPair {
   const mnemonic = checkMnemonic(args.mnemonic);

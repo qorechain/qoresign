@@ -4,6 +4,8 @@ package network_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -223,13 +225,13 @@ func TestSignBytesVersionFromProtocolFeature(t *testing.T) {
 	}{
 		{"enabled switch on a legacy chain id with no plan applied", reply{200, features(true)}, qoresign.SignBytesV2, false},
 		{"enabled switch spelled as a string", reply{200, features("true")}, qoresign.SignBytesV2, false},
-		{"listed but disabled switch", reply{200, features(false)}, qoresign.SignBytesV1, false},
+		{"listed but disabled switch, no v2 plan applied", reply{200, features(false)}, qoresign.SignBytesV1, true},
 		{"route not served (404) falls back to the applied plans", reply{404, map[string]any{"code": 5, "message": "Not Implemented"}}, qoresign.SignBytesV1, true},
 		{"route not implemented (501) falls back", reply{501, map[string]any{}}, qoresign.SignBytesV1, true},
 		{"unreadable answer falls back", reply{200, "not json"}, qoresign.SignBytesV1, true},
 		{"answer without a feature list falls back", reply{200, map[string]any{"features": "x"}}, qoresign.SignBytesV1, true},
 		{"invalid enabled value falls back", reply{200, features(7)}, qoresign.SignBytesV1, true},
-		{"switch not listed means v1, the list is authoritative", reply{200, features("")}, qoresign.SignBytesV1, false},
+		{"switch not listed falls back to the applied plans", reply{200, features("")}, qoresign.SignBytesV1, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			cl, calls := server(t, noPlans(c.feature))
@@ -258,6 +260,49 @@ func TestSignBytesVersionFromProtocolFeature(t *testing.T) {
 		})
 		if got := must(cl.ResolveSignBytesVersion(ctx, "qorechain-vladi")); got != qoresign.SignBytesV2 {
 			t.Error(got)
+		}
+	})
+
+	t.Run("never v1 once a v2 plan is applied, even with the switch off or not listed", func(t *testing.T) {
+		for _, f := range []any{false, ""} {
+			cl, _ := server(t, func(r *http.Request, _ string) reply {
+				if r.URL.Path == network.ProtocolFeaturesPath {
+					return reply{200, features(f)}
+				}
+				if strings.HasSuffix(r.URL.Path, "/v3.1.98") {
+					return reply{200, map[string]any{"height": "10424000"}}
+				}
+				return reply{200, map[string]any{"plan": nil}}
+			})
+			for _, chain := range []string{"qorechain-vladi", "qorechain-diana", "my-new-chain"} {
+				if got := must(cl.ResolveSignBytesVersion(ctx, chain)); got != qoresign.SignBytesV2 {
+					t.Errorf("switch %v on %s: %s", f, chain, got)
+				}
+			}
+		}
+	})
+
+	t.Run("a switch that is not listed gives v2 on a chain that never used v1", func(t *testing.T) {
+		cl, _ := server(t, func(r *http.Request, _ string) reply {
+			if r.URL.Path == network.ProtocolFeaturesPath {
+				return reply{200, features("")}
+			}
+			return reply{200, map[string]any{}}
+		})
+		if got := must(cl.ResolveSignBytesVersion(ctx, "my-new-chain")); got != qoresign.SignBytesV2 {
+			t.Error(got)
+		}
+	})
+
+	t.Run("a plan query that fails is an error, not a guess", func(t *testing.T) {
+		cl, _ := server(t, func(r *http.Request, _ string) reply {
+			if r.URL.Path == network.ProtocolFeaturesPath {
+				return reply{200, features(false)}
+			}
+			return reply{500, map[string]any{}}
+		})
+		if _, err := cl.ResolveSignBytesVersion(ctx, "qorechain-vladi"); code(err) != qoresign.CodeNetworkUnavailable {
+			t.Error(err)
 		}
 	})
 
@@ -322,6 +367,35 @@ func TestSimulation(t *testing.T) {
 		}
 	})
 
+	t.Run("refuses a success answer without gas used or a result", func(t *testing.T) {
+		yes := true
+		ev := map[string]any{"events": events}
+		for i, body := range []any{
+			map[string]any{},
+			map[string]any{"result": ev},
+			map[string]any{"gas_info": map[string]any{}, "result": ev},
+			map[string]any{"gas_info": map[string]any{"gas_used": nil}, "result": ev},
+			map[string]any{"gas_info": map[string]any{"gas_used": ""}, "result": ev},
+			map[string]any{"gas_info": map[string]any{"gas_used": "-1"}, "result": ev},
+			map[string]any{"gas_info": map[string]any{"gas_used": 1.5}, "result": ev},
+			map[string]any{"gas_info": map[string]any{"gas_used": "166300"}},
+			map[string]any{"gas_info": map[string]any{"gas_used": "166300"}, "result": []any{}},
+			"not json",
+		} {
+			c, _ := server(t, func(*http.Request, string) reply { return reply{200, body} })
+			if _, err := c.SimulateTx(ctx, []byte{1}, &network.SimulateOptions{ExactSimulation: &yes}); code(err) != qoresign.CodeNetworkUnavailable {
+				t.Errorf("case %d: %v", i, err)
+			}
+		}
+		c, _ := server(t, func(*http.Request, string) reply {
+			return reply{200, map[string]any{"gas_info": map[string]any{"gas_used": 166300}, "result": map[string]any{}}}
+		})
+		r := must(c.SimulateTx(ctx, []byte{1}, &network.SimulateOptions{ExactSimulation: &yes}))
+		if r.GasUsed != 166300 || len(r.Events) != 0 {
+			t.Fatalf("%+v", r)
+		}
+	})
+
 	t.Run("uses the wider margin on nodes before v3.2.5", func(t *testing.T) {
 		if network.SuggestGasLimit(129_000, false) != 236_600 || network.SuggestGasLimit(166_300, true) != 171_626 {
 			t.Fatal("gas rule")
@@ -355,8 +429,30 @@ func TestSimulation(t *testing.T) {
 	})
 }
 
+var (
+	tx1 = []byte{1}
+	tx2 = []byte{2}
+)
+
+// hashOf is the hash the network gives a transaction: upper-case hex SHA-256 of its bytes.
+func hashOf(tx []byte) string {
+	sum := sha256.Sum256(tx)
+	return strings.ToUpper(hex.EncodeToString(sum[:]))
+}
+
+// signer records each version asked for and returns tx1 for v1, tx2 for v2.
+func signer(used *[]qoresign.SignBytesVersion) func(qoresign.SignBytesVersion) ([]byte, error) {
+	return func(v qoresign.SignBytesVersion) ([]byte, error) {
+		*used = append(*used, v)
+		if v == qoresign.SignBytesV1 {
+			return tx1, nil
+		}
+		return tx2, nil
+	}
+}
+
 func TestBroadcastWithFallback(t *testing.T) {
-	t.Run("retries once with the other version after a pqc 21 refusal", func(t *testing.T) {
+	t.Run("retries once with v2 after a pqc 21 refusal of a v1 transaction", func(t *testing.T) {
 		var used []qoresign.SignBytesVersion
 		n := 0
 		c, _ := server(t, func(r *http.Request, body string) reply {
@@ -368,30 +464,57 @@ func TestBroadcastWithFallback(t *testing.T) {
 			}
 			n++
 			if n == 1 {
-				return reply{200, map[string]any{"tx_response": map[string]any{"txhash": "", "code": 21, "codespace": "pqc", "raw_log": "sign-bytes"}}}
+				return reply{200, map[string]any{"tx_response": map[string]any{"txhash": hashOf(tx1), "code": 21, "codespace": "pqc", "raw_log": "sign-bytes"}}}
 			}
-			return reply{200, map[string]any{"tx_response": map[string]any{"txhash": "ABC", "code": 0, "codespace": ""}}}
+			return reply{200, map[string]any{"tx_response": map[string]any{"txhash": hashOf(tx2), "code": 0, "codespace": ""}}}
 		})
 		res := must(c.SubmitWithSignBytesFallback(ctx, network.SubmitArgs{
 			ChainID:          "qorechain-vladi",
 			SignBytesVersion: qoresign.SignBytesV1,
-			Sign: func(v qoresign.SignBytesVersion) ([]byte, error) {
-				used = append(used, v)
-				return []byte{1}, nil
-			},
+			Sign:             signer(&used),
 		}))
 		if !reflect.DeepEqual(used, []qoresign.SignBytesVersion{qoresign.SignBytesV1, qoresign.SignBytesV2}) {
 			t.Fatalf("used %v", used)
 		}
-		if res.TxHash != "ABC" || res.Code != 0 || res.SignBytesVersion != qoresign.SignBytesV2 {
+		if res.TxHash != hashOf(tx2) || res.Code != 0 || res.SignBytesVersion != qoresign.SignBytesV2 {
 			t.Fatalf("%+v", res)
+		}
+	})
+
+	t.Run("never signs over v1 again after a refusal of a v2 transaction, unless allowed", func(t *testing.T) {
+		rt := func(r *http.Request, body string) reply {
+			if r.URL.Path == network.ProtocolFeaturesPath {
+				return reply{200, features(true)}
+			}
+			if !strings.HasSuffix(r.URL.Path, "/txs") {
+				return reply{200, map[string]any{}}
+			}
+			if strings.Contains(body, qoresign.ToBase64(tx2)) {
+				return reply{200, map[string]any{"tx_response": map[string]any{"txhash": hashOf(tx2), "code": 21, "codespace": "pqc"}}}
+			}
+			return reply{200, map[string]any{"tx_response": map[string]any{"txhash": hashOf(tx1), "code": 0}}}
+		}
+		c, _ := server(t, rt)
+		for _, given := range []qoresign.SignBytesVersion{qoresign.SignBytesV2, ""} {
+			var used []qoresign.SignBytesVersion
+			res := must(c.SubmitWithSignBytesFallback(ctx, network.SubmitArgs{ChainID: "qorechain-vladi", SignBytesVersion: given, Sign: signer(&used)}))
+			if !reflect.DeepEqual(used, []qoresign.SignBytesVersion{qoresign.SignBytesV2}) || res.Code != 21 || res.SignBytesVersion != qoresign.SignBytesV2 {
+				t.Fatalf("given %q: %v %+v", given, used, res)
+			}
+		}
+		var used []qoresign.SignBytesVersion
+		res := must(c.SubmitWithSignBytesFallback(ctx, network.SubmitArgs{
+			ChainID: "qorechain-vladi", SignBytesVersion: qoresign.SignBytesV2, AllowV1Fallback: true, Sign: signer(&used),
+		}))
+		if !reflect.DeepEqual(used, []qoresign.SignBytesVersion{qoresign.SignBytesV2, qoresign.SignBytesV1}) || res.Code != 0 || res.SignBytesVersion != qoresign.SignBytesV1 {
+			t.Fatalf("%v %+v", used, res)
 		}
 	})
 
 	t.Run("does not retry other refusals", func(t *testing.T) {
 		var used []qoresign.SignBytesVersion
 		c, _ := server(t, func(*http.Request, string) reply {
-			return reply{200, map[string]any{"tx_response": map[string]any{"txhash": "", "code": 5, "codespace": "sdk", "raw_log": "insufficient funds"}}}
+			return reply{200, map[string]any{"tx_response": map[string]any{"txhash": hashOf([]byte{1}), "code": 5, "codespace": "sdk", "raw_log": "insufficient funds"}}}
 		})
 		res := must(c.SubmitWithSignBytesFallback(ctx, network.SubmitArgs{
 			ChainID: "qorechain-vladi", SignBytesVersion: qoresign.SignBytesV2,
@@ -408,7 +531,7 @@ func TestBroadcastWithFallback(t *testing.T) {
 			if strings.Contains(r.URL.Path, "applied_plan") {
 				return reply{200, map[string]any{"height": "0"}}
 			}
-			return reply{200, map[string]any{"tx_response": map[string]any{"txhash": "X", "code": 0}}}
+			return reply{200, map[string]any{"tx_response": map[string]any{"txhash": hashOf([]byte{1}), "code": 0}}}
 		})
 		res := must(c.SubmitWithSignBytesFallback(ctx, network.SubmitArgs{
 			ChainID: "qorechain-diana",
@@ -416,6 +539,35 @@ func TestBroadcastWithFallback(t *testing.T) {
 		}))
 		if res.SignBytesVersion != qoresign.SignBytesV1 || len(used) != 1 {
 			t.Fatalf("%+v %v", res, used)
+		}
+	})
+
+	t.Run("refuses an answer without an integer code or a transaction hash", func(t *testing.T) {
+		h := hashOf(tx1)
+		for i, tr := range []map[string]any{
+			{},
+			{"txhash": h},
+			{"txhash": h, "code": nil},
+			{"txhash": h, "code": "x"},
+			{"txhash": h, "code": 1.5},
+			{"txhash": h, "code": -1},
+			{"txhash": h, "code": 4294967296},
+			{"code": 0},
+			{"code": 0, "txhash": ""},
+			{"code": 0, "txhash": "ABC"},
+			{"code": 0, "txhash": 7},
+			{"code": 0, "txhash": hashOf(tx2)},
+		} {
+			c, _ := server(t, func(*http.Request, string) reply { return reply{200, map[string]any{"tx_response": tr}} })
+			if _, err := c.BroadcastTx(ctx, tx1); code(err) != qoresign.CodeNetworkUnavailable {
+				t.Errorf("case %d: %v", i, err)
+			}
+		}
+		c, _ := server(t, func(*http.Request, string) reply {
+			return reply{200, map[string]any{"tx_response": map[string]any{"txhash": strings.ToLower(h), "code": "0", "codespace": "", "raw_log": ""}}}
+		})
+		if res := must(c.BroadcastTx(ctx, tx1)); res.TxHash != h || res.Code != 0 {
+			t.Fatalf("%+v", res)
 		}
 	})
 
@@ -518,6 +670,9 @@ func TestChecksAgainstRegisteredKey(t *testing.T) {
 			if r.URL.Path == network.ProtocolFeaturesPath {
 				return reply{200, features(false)}
 			}
+			if strings.Contains(r.URL.Path, "applied_plan") {
+				return reply{200, map[string]any{"plan": nil}}
+			}
 			return accountRoute(r, b)
 		})
 		if r := must(off.AssertPqLayerMatchesRegisteredKey(ctx, v1)); !r.Valid || r.SignBytesVersion != qoresign.SignBytesV1 {
@@ -533,7 +688,7 @@ func TestChecksAgainstRegisteredKey(t *testing.T) {
 		signature := must(qoresign.SignSiwq(qoresign.SignSiwqArgs{Message: message, ClassicalKey: classical, PqKey: &pqKey}))
 		opts := qoresign.VerifySiwqOptions{
 			Message: message, Signature: signature, Domain: "app.example.com", Nonce: "noncenonce1",
-			Now: time.Date(2026, 10, 27, 10, 0, 30, 0, time.UTC),
+			ChainID: "qorechain-diana", Now: time.Date(2026, 10, 27, 10, 0, 30, 0, time.UTC),
 		}
 		c, _ := server(t, accountRoute)
 		out := must(c.VerifySiwqWithChain(ctx, address, opts))

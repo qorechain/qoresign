@@ -272,7 +272,27 @@ pub fn derive_classical_key(
     )
 }
 
+/// Text of the warning to show when a BIP-39 passphrase is used; see
+/// [`passphrase_warning`].
+pub const PASSPHRASE_WARNING: &str = "a BIP-39 passphrase changes only the classical key and its address; \
+the canonical ML-DSA-87 key (derive_canonical_pq_key) is derived from the mnemonic and the address \
+and does not depend on the passphrase, so anyone with the mnemonic alone can derive it for that address";
+
+/// The warning to show the user when `passphrase` is passed to
+/// [`derive_classical_key_at`] in a flow that also derives the canonical
+/// ML-DSA-87 key: [`PASSPHRASE_WARNING`] for a non-empty passphrase, `None`
+/// otherwise. This crate does not log; callers show or log the returned text.
+pub fn passphrase_warning(passphrase: &str) -> Option<&'static str> {
+    (!passphrase.is_empty()).then_some(PASSPHRASE_WARNING)
+}
+
 /// Derive the classical key at `path` (BIP-32/BIP-44) from a BIP-39 mnemonic.
+///
+/// `passphrase` (the BIP-39 passphrase) changes the classical key and so the
+/// address. It does not protect the canonical ML-DSA-87 key, which is derived
+/// from the mnemonic and the address only (see [`derive_canonical_pq_key`]).
+/// This crate does not log: when a passphrase is used, show the user
+/// [`passphrase_warning`].
 pub fn derive_classical_key_at(
     mnemonic: &str,
     key_type: ClassicalKeyType,
@@ -331,6 +351,11 @@ pub const CANONICAL_DERIVATION_DOMAIN: &str = "qorechain:pqc:v1";
 /// wallet using it signs with the key that is already registered for the
 /// account. The key is bound to the address: the same mnemonic gives a
 /// different key for every account.
+///
+/// The key does not depend on a BIP-39 passphrase. A passphrase given to
+/// [`derive_classical_key_at`] changes only the classical key and the address;
+/// anyone who has the mnemonic and knows the address can derive this key
+/// without the passphrase.
 pub fn derive_canonical_pq_key(mnemonic: &str, address: &str) -> Result<PqKeyPair> {
     check_mnemonic(mnemonic)?;
     let account = parse_address(address)?.bech32;

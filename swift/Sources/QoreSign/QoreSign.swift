@@ -3811,6 +3811,11 @@ public func defaultHdPath(index: UInt32 = UInt32(0), coinType: UInt32 = UInt32(1
 /**
  * The canonical ML-DSA-87 key of an account, as QoreChain wallets derive it:
  * seed = SHAKE256("qorechain:pqc:v1|" + bech32Address + "|" + mnemonic, 32 bytes).
+ *
+ * The key does not depend on a BIP-39 passphrase: a passphrase given to
+ * `derive_classical_key` changes only the classical key and the address, and
+ * anyone who has the mnemonic and knows the address can derive this key
+ * without it.
  */
 public func deriveCanonicalPqKey(mnemonic: String, address: String)throws  -> PqKeyPair  {
     return try  FfiConverterTypePqKeyPair_lift(try rustCallWithError(FfiConverterTypeQoreSignError_lift) {
@@ -3824,6 +3829,11 @@ public func deriveCanonicalPqKey(mnemonic: String, address: String)throws  -> Pq
  * Derive the classical key from a BIP-39 mnemonic, at `path` when set,
  * otherwise on the default path for `index` (`m/44'/118'/0'/0/i` or
  * `m/44'/60'/0'/0/i`).
+ *
+ * `passphrase` (the BIP-39 passphrase) changes the classical key and so the
+ * address. It does not protect the canonical ML-DSA-87 key, which is derived
+ * from the mnemonic and the address only. When a passphrase is used, show
+ * the user the text `passphrase_warning` returns.
  */
 public func deriveClassicalKey(mnemonic: String, keyType: ClassicalKeyType, index: UInt32 = UInt32(0), path: String? = nil, passphrase: String = "")throws  -> ClassicalKey  {
     return try  FfiConverterTypeClassicalKey_lift(try rustCallWithError(FfiConverterTypeQoreSignError_lift) {
@@ -3949,6 +3959,19 @@ public func parseSiwqMessage(message: String)throws  -> SiwqFields  {
     return try  FfiConverterTypeSiwqFields_lift(try rustCallWithError(FfiConverterTypeQoreSignError_lift) {
     uniffi_qoresign_ffi_fn_func_parse_siwq_message(
         FfiConverterString.lower(message),$0
+    )
+})
+}
+/**
+ * The warning to show the user when `passphrase` is passed to
+ * `derive_classical_key` in a flow that also derives the canonical ML-DSA-87
+ * key: the passphrase changes only the classical key and the address, not
+ * the canonical ML-DSA-87 key. Null for an empty passphrase.
+ */
+public func passphraseWarning(passphrase: String) -> String?  {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+    uniffi_qoresign_ffi_fn_func_passphrase_warning(
+        FfiConverterString.lower(passphrase),$0
     )
 })
 }
@@ -4134,21 +4157,23 @@ public func verifyProofOfPossession(chainId: String, account: String, publicKey:
 })
 }
 /**
- * Verify a sign-in and return its fields. `now_ms` is Unix milliseconds;
- * null reads the system clock. A classical-only sign-in is refused unless
- * `require_pq` is false. A message without an expiration time is refused
- * once it is older than `max_age_seconds` (default 600, must be positive),
- * counted from its issued-at time.
+ * Verify a sign-in and return its fields. `chain_id` is the chain id the
+ * server expects and is required. `now_ms` is Unix milliseconds; null reads
+ * the system clock. A classical-only sign-in is refused unless `require_pq`
+ * is false. The URI's host must equal the domain's host (and its port, when
+ * the domain has one). A message is refused once it is older than
+ * `max_age_seconds` (default 600, must be positive), counted from its
+ * issued-at time, even when its expiration time is later.
  */
-public func verifySiwq(message: String, signature: SiwqSignature, domain: String, nonce: String, pqPublicKey: Data? = nil, chainId: String? = nil, requirePq: Bool = true, nowMs: Int64? = nil, clockSkewSeconds: Int64 = Int64(60), maxAgeSeconds: Int64 = Int64(600))throws  -> SiwqFields  {
+public func verifySiwq(message: String, signature: SiwqSignature, domain: String, nonce: String, chainId: String, pqPublicKey: Data? = nil, requirePq: Bool = true, nowMs: Int64? = nil, clockSkewSeconds: Int64 = Int64(60), maxAgeSeconds: Int64 = Int64(600))throws  -> SiwqFields  {
     return try  FfiConverterTypeSiwqFields_lift(try rustCallWithError(FfiConverterTypeQoreSignError_lift) {
     uniffi_qoresign_ffi_fn_func_verify_siwq(
         FfiConverterString.lower(message),
         FfiConverterTypeSiwqSignature_lower(signature),
         FfiConverterString.lower(domain),
         FfiConverterString.lower(nonce),
+        FfiConverterString.lower(chainId),
         FfiConverterOptionData.lower(pqPublicKey),
-        FfiConverterOptionString.lower(chainId),
         FfiConverterBool.lower(requirePq),
         FfiConverterOptionInt64.lower(nowMs),
         FfiConverterInt64.lower(clockSkewSeconds),
@@ -4205,10 +4230,10 @@ private let initializationResult: InitializationResult = {
     if (uniffi_qoresign_ffi_checksum_func_default_hd_path() != 42969) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_qoresign_ffi_checksum_func_derive_canonical_pq_key() != 43342) {
+    if (uniffi_qoresign_ffi_checksum_func_derive_canonical_pq_key() != 3790) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_qoresign_ffi_checksum_func_derive_classical_key() != 37564) {
+    if (uniffi_qoresign_ffi_checksum_func_derive_classical_key() != 42869) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_qoresign_ffi_checksum_func_derive_hd_pq_key() != 37998) {
@@ -4242,6 +4267,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_qoresign_ffi_checksum_func_parse_siwq_message() != 12292) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_qoresign_ffi_checksum_func_passphrase_warning() != 32564) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_qoresign_ffi_checksum_func_pq_key_from_seed() != 36706) {
@@ -4286,7 +4314,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_qoresign_ffi_checksum_func_verify_proof_of_possession() != 48696) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_qoresign_ffi_checksum_func_verify_siwq() != 40434) {
+    if (uniffi_qoresign_ffi_checksum_func_verify_siwq() != 305) {
         return InitializationResult.apiChecksumMismatch
     }
 

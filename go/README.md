@@ -14,8 +14,13 @@ go get github.com/qorechain/qoresign/go
   key lookup, sign-bytes version, simulation, broadcast).
 
 `network.Client.ResolveSignBytesVersion` reads the `pqc-sign-bytes-v2` protocol
-feature switch first and falls back to the applied upgrade plans only when the
-node cannot answer it. `AssertPqLayerMatchesRegisteredKey` checks a layer over
+feature switch first; when the switch is not listed, is off, or the node cannot
+answer, it asks the applied upgrade plans, and it never answers v1 once a v2
+upgrade plan is applied. `SubmitWithSignBytesFallback` retries a refused v1
+transaction once over v2, never a v2 transaction over v1 unless
+`SubmitArgs.AllowV1Fallback` is set. `SimulateTx` and `BroadcastTx` refuse a
+success answer without gas used and a result, or without an integer code and
+the transaction's hash. `AssertPqLayerMatchesRegisteredKey` checks a layer over
 that one version, or over `AssertPqLayerArgs.SignBytesVersion` when set;
 `AllowLegacyEither` also accepts the other version and is for diagnostics only,
 never for trust decisions.
@@ -84,9 +89,10 @@ if qoresign.IsCode(err, qoresign.CodeSiwqExpired) {
 
 `qoresign.VerifySiwq` does the same checks offline when you already hold the
 account's registered ML-DSA-87 public key. A classical-only sign-in is refused
-unless `RequirePq` points to `false`. A message without `ExpirationTime` is
-accepted for `MaxAge` after its `IssuedAt` (default 10 minutes; set a positive
-duration to change it).
+unless `RequirePq` points to `false`. `ChainID` is required. Every message is
+accepted for at most `MaxAge` after its `IssuedAt`, also when its
+`ExpirationTime` is later (default 10 minutes; set a positive duration to
+change it). The message's URI must be on its domain.
 
 ## Sign a message
 

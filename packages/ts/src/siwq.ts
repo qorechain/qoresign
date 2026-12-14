@@ -91,8 +91,24 @@ function isTimestamp(s: string): boolean {
   return parseSiwqTimestamp(s) !== undefined;
 }
 
+/** A DNS name, an IPv4 address or a bracketed IPv6 address. */
+const HOST = String.raw`(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*|\[[0-9A-Fa-f:.]+\])`;
+const DOMAIN = new RegExp(`^(${HOST})(?::(\\d{1,5}))?$`);
+
+/**
+ * Split a sign-in domain into host and port: a bare host (DNS name, IPv4 or
+ * bracketed IPv6) with an optional port, nothing else (no scheme, path,
+ * query, fragment or user information). Undefined when `domain` is not one.
+ */
+function splitDomain(domain: string): { host: string; port?: string } | undefined {
+  const m = DOMAIN.exec(domain);
+  if (!m) return undefined;
+  if (m[2] !== undefined && Number(m[2]) > 65535) return undefined;
+  return m[2] === undefined ? { host: m[1]! } : { host: m[1]!, port: m[2] };
+}
+
 function validate(f: SiwqFields): void {
-  check(/^[^\s/]+$/.test(f.domain), "domain must be a host (and optional port) without spaces or slashes");
+  check(splitDomain(f.domain) !== undefined, "domain must be a bare host with an optional port (no scheme, path or user information)");
   check(f.scheme === undefined || /^[a-zA-Z][a-zA-Z0-9+.-]*$/.test(f.scheme), "invalid scheme");
   parseAddress(f.address);
   check(f.address.startsWith("qor1"), "address must be the bech32 qor1 form");
@@ -259,8 +275,8 @@ export interface VerifySiwqArgs {
   domain: string;
   /** The nonce the server issued for this sign-in. */
   nonce: string;
-  /** Expected chain id; checked when set. */
-  chainId?: string;
+  /** The chain id the server expects, e.g. `qorechain-vladi`. Required. */
+  chainId: string;
   /** The account's registered ML-DSA-87 public key. Required unless `requirePq` is false. */
   pqPublicKey?: Uint8Array;
   /** Default true: a classical-only sign-in is refused. */
@@ -270,9 +286,9 @@ export interface VerifySiwqArgs {
   /** Allowed clock skew for `issuedAt` and `notBefore`, in seconds. Default 60. */
   clockSkewSeconds?: number;
   /**
-   * How long after `issuedAt` a message without `expirationTime` is accepted, in seconds.
-   * Default {@link SIWQ_DEFAULT_MAX_AGE_SECONDS} (10 minutes); must be positive. Not used
-   * when the message has `expirationTime`.
+   * How long after `issuedAt` a message is accepted, in seconds, with or without
+   * `expirationTime` (an earlier `expirationTime` still applies).
+   * Default {@link SIWQ_DEFAULT_MAX_AGE_SECONDS} (10 minutes); must be positive.
    */
   maxAgeSeconds?: number;
 }
@@ -281,10 +297,29 @@ export interface VerifySiwqArgs {
 export const SIWQ_DEFAULT_MAX_AGE_SECONDS = 600;
 
 /**
+ * The host (and port, when the URI has one) of an absolute URI with an
+ * authority (`scheme://authority...`), or undefined when it has none or
+ * carries user information.
+ */
+function uriAuthority(uri: string): { host: string; port?: string } | undefined {
+  const m = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\/([^/?#]*)/.exec(uri);
+  if (!m || m[1]!.includes("@")) return undefined;
+  return splitDomain(m[1]!);
+}
+
+/**
  * Verify a sign-in. Returns the parsed fields; throws a {@link QoreSignError} otherwise.
- * A message without `expirationTime` is refused once it is older than `maxAgeSeconds`.
+ *
+ * Checks, besides the signatures: the domain equals `domain`; the URI's host
+ * equals the domain's host (and its port, when the domain has one); the chain
+ * id equals `chainId`; the nonce equals `nonce`; and the message is at most
+ * `maxAgeSeconds` old (counted from `issuedAt`), even when its
+ * `expirationTime` is later.
  */
 export function verifySiwq(args: VerifySiwqArgs): SiwqFields {
+  if (typeof args.chainId !== "string" || args.chainId === "") {
+    throw new QoreSignError("INVALID_ARGUMENT", "chainId is required: pass the chain id the server expects");
+  }
   const fields = parseSiwqMessage(args.message);
   const maxAgeSeconds = args.maxAgeSeconds ?? SIWQ_DEFAULT_MAX_AGE_SECONDS;
   if (typeof maxAgeSeconds !== "number" || !(maxAgeSeconds > 0)) {
@@ -293,8 +328,17 @@ export function verifySiwq(args: VerifySiwqArgs): SiwqFields {
   if (fields.domain !== args.domain) {
     throw new QoreSignError("SIWQ_DOMAIN_MISMATCH", `message is for ${fields.domain}, expected ${args.domain}`);
   }
+  const domain = splitDomain(fields.domain)!;
+  const uri = uriAuthority(fields.uri);
+  if (
+    uri === undefined ||
+    uri.host.toLowerCase() !== domain.host.toLowerCase() ||
+    (domain.port !== undefined && uri.port !== domain.port)
+  ) {
+    throw new QoreSignError("SIWQ_DOMAIN_MISMATCH", `the URI ${fields.uri} is not on ${fields.domain}`);
+  }
   if (fields.nonce !== args.nonce) throw new QoreSignError("SIWQ_NONCE_MISMATCH", "nonce does not match");
-  if (args.chainId !== undefined && fields.chainId !== args.chainId) {
+  if (fields.chainId !== args.chainId) {
     throw new QoreSignError("SIWQ_CHAIN_MISMATCH", `message is for ${fields.chainId}, expected ${args.chainId}`);
   }
   const now = (args.now ?? new Date()).getTime();
@@ -314,11 +358,8 @@ export function verifySiwq(args: VerifySiwqArgs): SiwqFields {
   if (issuedAt > now + skew) {
     throw new QoreSignError("SIWQ_NOT_YET_VALID", "issuedAt is in the future");
   }
-  if (fields.expirationTime === undefined && now - issuedAt > maxAgeSeconds * 1000) {
-    throw new QoreSignError(
-      "SIWQ_EXPIRED",
-      "the sign-in message has no expirationTime and is older than the maximum age",
-    );
+  if (now - issuedAt > maxAgeSeconds * 1000) {
+    throw new QoreSignError("SIWQ_EXPIRED", "the sign-in message is older than the maximum age");
   }
 
   const sig = args.signature;

@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from "vitest";
 import { addressFromPublicKey, deriveCanonicalPqKey, deriveClassicalKey, signHybrid, toBase64, toHex } from "../src/index.js";
+import { sha256 } from "@noble/hashes/sha2.js";
 import { fetchEvmWindow, inspectTransaction, type FetchLike } from "../src/network.js";
+
+const hashOf = (b: Uint8Array) => toHex(sha256(b)).toUpperCase();
 
 const MNEMONIC =
   "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
@@ -23,7 +26,7 @@ const signerInfo = Uint8Array.from([
 const coin = Uint8Array.from([...field(1, enc("uqor")), ...field(2, enc("20000"))]);
 const authInfo = Uint8Array.from([...field(1, signerInfo), ...field(2, Uint8Array.from([...field(1, coin), 0x10, 0xc0, 0x9a, 0x0c]))]);
 
-function server(txBytes: Uint8Array, registered = true): FetchLike {
+function server(txBytes: Uint8Array, registered = true, accountNumber = "7"): FetchLike {
   return async (url) => {
     const json = (status: number, b: unknown) => ({ ok: status < 400, status, json: async () => b });
     if (url.includes("/cosmos/tx/v1beta1/txs/")) {
@@ -31,7 +34,7 @@ function server(txBytes: Uint8Array, registered = true): FetchLike {
       return json(200, { tx: {}, tx_response: { height: "42", code: 0, codespace: "" } });
     }
     if (url.endsWith("/cosmos/tx/v1beta1/encode")) return json(200, { tx_bytes: toBase64(txBytes) });
-    if (url.includes("/account_info/")) return json(200, { info: { account_number: "7" } });
+    if (url.includes("/account_info/")) return json(200, { info: { account_number: accountNumber } });
     if (url.includes("/qorechain/pqc/v1/account/"))
       return json(200, registered ? { found: true, account: { public_key: toBase64(pq.publicKey), algorithm_id: 1, possession_proven: true } } : { found: false });
     if (url.endsWith("/qorechain/pqc/v1/protocol_features"))
@@ -46,7 +49,7 @@ describe("inspectTransaction", () => {
   const signed = signHybrid({ chainId, accountNumber: 7, bodyBytes: body, authInfoBytes: authInfo, classicalKey: classical, pqKey: pq });
 
   it("reports messages, signer, fee, a verified layer and the tier", async () => {
-    const r = await inspectTransaction({ rest: "https://r", chainId, txhash: "ab".repeat(32), fetch: server(signed.txBytes) });
+    const r = await inspectTransaction({ rest: "https://r", chainId, txhash: hashOf(signed.txBytes), fetch: server(signed.txBytes) });
     expect(r?.messages.map((m) => m.typeUrl)).toEqual(["/cosmos.bank.v1beta1.MsgSend"]);
     expect(r?.memo).toBe("m");
     expect(r?.signer?.address).toBe(address);
@@ -59,22 +62,50 @@ describe("inspectTransaction", () => {
   });
 
   it("flags a layer whose signer has no key now, and a transaction without a layer", async () => {
-    const noKey = await inspectTransaction({ rest: "https://r", chainId, txhash: "ab".repeat(32), fetch: server(signed.txBytes, false) });
+    const noKey = await inspectTransaction({ rest: "https://r", chainId, txhash: hashOf(signed.txBytes), fetch: server(signed.txBytes, false) });
     expect(noKey?.pqLayer.verified).toBe(false);
+    expect(noKey?.tier).toBe("pqc-layer-present");
     const classicalOnly = signHybrid({ chainId, accountNumber: 7, bodyBytes: body, authInfoBytes: authInfo, classicalKey: classical, mode: "classicalOnly" });
-    const plain = await inspectTransaction({ rest: "https://r", chainId, txhash: "ab".repeat(32), fetch: server(classicalOnly.txBytes) });
+    const plain = await inspectTransaction({ rest: "https://r", chainId, txhash: hashOf(classicalOnly.txBytes), fetch: server(classicalOnly.txBytes) });
     expect(plain?.pqLayer.present).toBe(false);
     expect(plain?.tier).toBe("shake");
   });
 
   it("checks the layer over the version the network verifies, either version only when asked", async () => {
     const v1 = signHybrid({ chainId, accountNumber: 7, bodyBytes: body, authInfoBytes: authInfo, classicalKey: classical, pqKey: pq, signBytesVersion: "v1" });
-    const strict = await inspectTransaction({ rest: "https://r", chainId, txhash: "ab".repeat(32), fetch: server(v1.txBytes) });
+    const strict = await inspectTransaction({ rest: "https://r", chainId, txhash: hashOf(v1.txBytes), fetch: server(v1.txBytes) });
     expect(strict?.pqLayer).toEqual({ present: true, count: 1, algorithmId: 1, verified: false, reason: "invalid_signature" });
-    const asked = await inspectTransaction({ rest: "https://r", chainId, txhash: "ab".repeat(32), fetch: server(v1.txBytes), signBytesVersion: "v1" });
+    expect(strict?.tier).toBe("pqc-layer-present");
+    const asked = await inspectTransaction({ rest: "https://r", chainId, txhash: hashOf(v1.txBytes), fetch: server(v1.txBytes), signBytesVersion: "v1" });
     expect(asked?.pqLayer).toMatchObject({ verified: true, signBytesVersion: "v1" });
-    const legacy = await inspectTransaction({ rest: "https://r", chainId, txhash: "ab".repeat(32), fetch: server(v1.txBytes), allowLegacyEither: true });
+    const legacy = await inspectTransaction({ rest: "https://r", chainId, txhash: hashOf(v1.txBytes), fetch: server(v1.txBytes), allowLegacyEither: true });
     expect(legacy?.pqLayer).toMatchObject({ verified: true, signBytesVersion: "v1" });
+  });
+
+  it("refuses bytes that do not hash to the requested transaction", async () => {
+    const otherBody = Uint8Array.from([...field(1, any("/cosmos.bank.v1beta1.MsgSend", enc("y"))), ...field(2, enc("m"))]);
+    const other = signHybrid({ chainId, accountNumber: 7, bodyBytes: otherBody, authInfoBytes: authInfo, classicalKey: classical, pqKey: pq });
+    const swapped = Uint8Array.from(signed.txBytes);
+    swapped[swapped.length - 1]! ^= 1;
+    for (const bytes of [other.txBytes, swapped]) {
+      await expect(
+        inspectTransaction({ rest: "https://r", chainId, txhash: hashOf(signed.txBytes), fetch: server(bytes) }),
+      ).rejects.toMatchObject({ code: "TX_HASH_MISMATCH" });
+    }
+  });
+
+  it("gives the pqc tier only when both signatures verify", async () => {
+    // The classical signature is checked against another account number: it does not verify.
+    const wrongAccount = await inspectTransaction({ rest: "https://r", chainId, txhash: hashOf(signed.txBytes), fetch: server(signed.txBytes, true, "8") });
+    expect(wrongAccount?.classicalSignatureValid).toBe(false);
+    expect(wrongAccount?.pqLayer.verified).toBe(true);
+    expect(wrongAccount?.tier).toBe("pqc-layer-present");
+    // No account information: the classical signature is not checked.
+    const unchecked: FetchLike = async (url, init) =>
+      url.includes("/account_info/") ? { ok: false, status: 404, json: async () => ({}) } : server(signed.txBytes)(url, init);
+    const r = await inspectTransaction({ rest: "https://r", chainId, txhash: hashOf(signed.txBytes), fetch: unchecked });
+    expect(r?.classicalSignatureValid).toBeUndefined();
+    expect(r?.tier).toBe("pqc-layer-present");
   });
 
   it("returns undefined for an unknown hash and refuses a malformed one", async () => {

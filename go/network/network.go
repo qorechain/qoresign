@@ -8,6 +8,8 @@ package network
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -268,30 +270,49 @@ func (c *Client) FetchProtocolFeature(ctx context.Context, name string) (enabled
 	return enabled, listed, nil
 }
 
-// ResolveSignBytesVersion returns the hybrid sign-bytes version the network
-// verifies now.
-//
-// It first reads the protocol feature switches, which are authoritative when
-// they can be read: v2 when SignBytesV2Feature is listed and enabled, v1
-// otherwise (disabled or not listed). Only when that query fails (no answer, a
-// node that does not serve the route, an unreadable answer) does it fall back
-// to the applied upgrade plans:
-// v2 once v3.1.98 or v3.2.0 is applied; before that v1 on the networks that
-// predate v2 (qorechain-vladi, qorechain-diana) and v2 on any other chain.
-func (c *Client) ResolveSignBytesVersion(ctx context.Context, chainID string) (qoresign.SignBytesVersion, error) {
-	if enabled, _, err := c.FetchProtocolFeature(ctx, SignBytesV2Feature); err == nil {
-		if enabled {
-			return qoresign.SignBytesV2, nil
-		}
-		return qoresign.SignBytesV1, nil
-	}
+// appliedSignBytesPlans returns the applied height of every upgrade plan that
+// moved a network to v2 sign-bytes (the names come from qorechain-pqc).
+func (c *Client) appliedSignBytesPlans(ctx context.Context) (map[string]int64, error) {
 	applied := map[string]int64{}
 	for _, name := range pqc.SignBytesV2Upgrades {
 		h, err := c.FetchAppliedPlanHeight(ctx, name)
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 		applied[name] = h
+	}
+	return applied, nil
+}
+
+// ResolveSignBytesVersion returns the hybrid sign-bytes version the network
+// verifies now.
+//
+// It reads the protocol feature switches first:
+//   - SignBytesV2Feature listed and enabled: v2;
+//   - listed and disabled: v1, unless an upgrade plan that moved the network
+//     to v2 reads as applied (height above 0), then v2. A disabled switch
+//     alone never moves a network that has applied v2 back to v1;
+//   - not listed, or the query fails (no answer, a node that does not serve
+//     the route, an unreadable answer): the applied upgrade plans decide, as
+//     the QoreChain SDK does. v2 once one of them is applied (the plan names
+//     come from qorechain-pqc); before that v1 on the networks that predate
+//     v2 (qorechain-vladi, qorechain-diana) and v2 on any other chain.
+func (c *Client) ResolveSignBytesVersion(ctx context.Context, chainID string) (qoresign.SignBytesVersion, error) {
+	enabled, listed, ferr := c.FetchProtocolFeature(ctx, SignBytesV2Feature)
+	if ferr == nil && listed && enabled {
+		return qoresign.SignBytesV2, nil
+	}
+	applied, err := c.appliedSignBytesPlans(ctx)
+	if err != nil {
+		return "", err
+	}
+	if ferr == nil && listed {
+		for _, h := range applied {
+			if h > 0 {
+				return qoresign.SignBytesV2, nil
+			}
+		}
+		return qoresign.SignBytesV1, nil
 	}
 	if pqc.SignBytesVersionForApplied(chainID, applied) == pqc.SignBytesV1 {
 		return qoresign.SignBytesV1, nil
@@ -609,27 +630,16 @@ func (c *Client) SimulateTx(ctx context.Context, txBytes []byte, opts *SimulateO
 		return SimulationResult{}, qoresign.NewError(qoresign.CodeSimulationFailed, "simulation refused: "+r.Log,
 			map[string]any{"code": r.Code, "codespace": r.Codespace, "log": r.Log})
 	}
-	var gasUsed uint64
-	if gi, ok := res.body["gas_info"].(map[string]any); ok && gi["gas_used"] != nil {
-		var s string
-		switch x := gi["gas_used"].(type) {
-		case string:
-			s = x
-		case json.Number:
-			s = x.String()
-		}
-		n, perr := strconv.ParseUint(s, 10, 64)
-		if perr != nil {
-			return SimulationResult{}, unavailable("simulation returned an invalid gas_used", nil)
-		}
-		gasUsed = n
+	gi, _ := res.body["gas_info"].(map[string]any)
+	gasUsed, ok := readUint(gi["gas_used"])
+	if !ok {
+		return SimulationResult{}, unavailable("the simulation answer has no valid gas_info.gas_used", nil)
 	}
-	var events []Event
-	if result, ok := res.body["result"].(map[string]any); ok {
-		events = decodeEvents(result["events"])
-	} else {
-		events = []Event{}
+	result, ok := res.body["result"].(map[string]any)
+	if !ok {
+		return SimulationResult{}, unavailable("the simulation answer has no result", nil)
 	}
+	events := decodeEvents(result["events"])
 	var exact bool
 	if opts != nil && opts.ExactSimulation != nil {
 		exact = *opts.ExactSimulation
@@ -669,14 +679,44 @@ func (c *Client) BroadcastTx(ctx context.Context, txBytes []byte) (BroadcastResu
 		}
 		return BroadcastResult{Code: code, Codespace: r.Codespace, Log: r.Log}, nil
 	}
-	out := BroadcastResult{}
-	out.TxHash = stringOf(tr["txhash"])
-	if n, ok := asInt(tr["code"]); ok && n >= 0 && n <= 0xffffffff {
-		out.Code = uint32(n)
+	code, ok := readUint(tr["code"])
+	if !ok || code > 0xffffffff {
+		return BroadcastResult{}, unavailable("the broadcast answer has no valid result code", nil)
 	}
-	out.Codespace = stringOf(tr["codespace"])
-	out.Log = stringOf(tr["raw_log"])
+	txhash, _ := tr["txhash"].(string)
+	txhash = strings.ToUpper(txhash)
+	if !txHashRe.MatchString(txhash) {
+		return BroadcastResult{}, unavailable("the broadcast answer has no valid transaction hash", nil)
+	}
+	sum := sha256.Sum256(txBytes)
+	if txhash != strings.ToUpper(hex.EncodeToString(sum[:])) {
+		return BroadcastResult{}, unavailable("the broadcast answer is for another transaction", nil)
+	}
+	out := BroadcastResult{TxHash: txhash, Code: uint32(code)}
+	out.Codespace, _ = tr["codespace"].(string)
+	out.Log, _ = tr["raw_log"].(string)
 	return out, nil
+}
+
+var txHashRe = regexp.MustCompile(`^[0-9A-F]{64}$`)
+
+// readUint reads a non-negative integer given as a JSON number or a decimal
+// string; ok is false for anything else (absent, null, fractional, negative).
+func readUint(v any) (uint64, bool) {
+	var s string
+	switch x := v.(type) {
+	case json.Number:
+		s = x.String()
+	case string:
+		s = x
+	default:
+		return 0, false
+	}
+	if s == "" || strings.Trim(s, "0123456789") != "" {
+		return 0, false
+	}
+	n, err := strconv.ParseUint(s, 10, 64)
+	return n, err == nil
 }
 
 func stringOf(v any) string {
@@ -705,6 +745,9 @@ type SubmitArgs struct {
 	Sign func(version qoresign.SignBytesVersion) ([]byte, error)
 	// SignBytesVersion is the first version to try; empty resolves it from the network.
 	SignBytesVersion qoresign.SignBytesVersion
+	// AllowV1Fallback allows the retry from v2 to v1 after a sign-bytes
+	// refusal. Off by default: v1 sign-bytes are not bound to a chain id.
+	AllowV1Fallback bool
 }
 
 // SubmitResult is the outcome of SubmitWithSignBytesFallback.
@@ -715,9 +758,13 @@ type SubmitResult struct {
 }
 
 // SubmitWithSignBytesFallback broadcasts a hybrid transaction, retrying once
-// with the other sign-bytes version when the network refuses the one used.
+// with v2 sign-bytes when the network refuses a transaction signed over v1.
 // Sign is called with the version to use (the sequence is unchanged: a
 // refusal at the mempool check does not consume it).
+//
+// A transaction signed over v2 is never signed again over v1 automatically:
+// v1 sign-bytes are not bound to a chain id. Set AllowV1Fallback to allow that
+// one retry (only for a network you know still verifies v1).
 func (c *Client) SubmitWithSignBytesFallback(ctx context.Context, args SubmitArgs) (SubmitResult, error) {
 	if args.Sign == nil {
 		return SubmitResult{}, qoresign.NewError(qoresign.CodeInvalidArgument, "a sign function is required", nil)
@@ -742,7 +789,7 @@ func (c *Client) SubmitWithSignBytesFallback(ctx context.Context, args SubmitArg
 	if err != nil {
 		return SubmitResult{}, err
 	}
-	if res.Code != 0 && IsSignBytesRefusal(res.Code, res.Codespace) {
+	if res.Code != 0 && IsSignBytesRefusal(res.Code, res.Codespace) && (first == qoresign.SignBytesV1 || args.AllowV1Fallback) {
 		if first == qoresign.SignBytesV1 {
 			version = qoresign.SignBytesV2
 		} else {

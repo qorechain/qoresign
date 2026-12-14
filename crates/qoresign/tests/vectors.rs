@@ -281,10 +281,10 @@ fn siwq() {
         &from_vector,
         "app.example.com",
         "a1b2c3d4e5",
+        &c.chain_id,
         Some(&c.pq.public_key),
     );
     args.now_ms = Some(now);
-    args.chain_id = Some(&c.chain_id);
     let verified = verify_siwq(&args).unwrap();
     assert_eq!(verified, parsed);
 }
@@ -408,6 +408,7 @@ fn siwq_timestamps() {
             &signature,
             "app.example.com",
             "a1b2c3d4e5",
+            "qorechain-diana",
             Some(&c.pq.public_key),
         );
         args.now_ms = parse_timestamp_ms("2026-10-27T10:00:30Z");

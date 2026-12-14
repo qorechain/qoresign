@@ -57,10 +57,10 @@ pub use keys::{
     address_from_bytes, address_from_public_key, classical_key_from_private,
     classical_key_type_for, default_classical_path, default_hd_path, derive_canonical_pq_key,
     derive_classical_key, derive_classical_key_at, derive_hd_pq_key, derive_hd_pq_key_from_seed,
-    parse_address, pq_key_from_seed, AccountAddress, ClassicalKey, ClassicalKeyType, PqKeyPair,
-    ACCOUNT_PREFIX, ALGORITHM_ML_DSA_87, CANONICAL_DERIVATION_DOMAIN, HD_MASTER_KEY,
-    ML_DSA_87_PUBLIC_KEY_LENGTH, ML_DSA_87_SECRET_KEY_LENGTH, ML_DSA_87_SEED_LENGTH,
-    ML_DSA_87_SIGNATURE_LENGTH,
+    parse_address, passphrase_warning, pq_key_from_seed, AccountAddress, ClassicalKey,
+    ClassicalKeyType, PqKeyPair, ACCOUNT_PREFIX, ALGORITHM_ML_DSA_87, CANONICAL_DERIVATION_DOMAIN,
+    HD_MASTER_KEY, ML_DSA_87_PUBLIC_KEY_LENGTH, ML_DSA_87_SECRET_KEY_LENGTH, ML_DSA_87_SEED_LENGTH,
+    ML_DSA_87_SIGNATURE_LENGTH, PASSPHRASE_WARNING,
 };
 pub use lanes::{
     assert_hybrid_lane, decide_lane, evaluate_layer_state, Lane, LaneDecision, LaneReason,

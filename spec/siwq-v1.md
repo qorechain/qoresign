@@ -27,14 +27,15 @@ Resources:
 ```
 
 - Lines are separated by a single `\n`; there is no trailing newline.
-- `scheme://` is optional. `domain` is the RFC 3986 authority of the requesting site (host and optional port).
+- `scheme://` is optional. `domain` is the requesting site as a bare host with an optional port: a DNS name (labels of letters, digits and hyphens, not starting or ending with a hyphen, separated by single dots), an IPv4 address or a bracketed IPv6 address, then optionally `:` and a port of 1 to 5 digits, at most 65535. No scheme, user information, path, query or fragment.
 - `address` is the `qor1` bech32 form of the account.
 - The statement line is optional. Without it the address is followed by two empty lines, as in EIP-4361.
 - `Version` is `1`. `Chain ID` is a QoreChain chain id such as `qorechain-vladi`.
 - `Nonce` is at least 8 alphanumeric characters chosen by the server, single use.
 - Timestamps (`Issued At`, `Expiration Time`, `Not Before`) follow one grammar, see [Timestamps](#timestamps).
 - `Expiration Time`, `Not Before`, `Request ID` and `Resources` are optional and appear in this order.
-- Servers SHOULD require `Expiration Time` and set it a few minutes after `Issued At`. A message without it is accepted only within the verifier's maximum age (see Verification).
+- Servers SHOULD require `Expiration Time` and set it a few minutes after `Issued At`. Every message is accepted only within the verifier's maximum age (see Verification), whatever its `Expiration Time`.
+- `URI` SHOULD be an absolute URI on `domain` (`scheme://domain/...`); verifiers refuse one that is not.
 
 A verifier must re-render the parsed fields and refuse a message that does not match byte for byte.
 
@@ -94,10 +95,10 @@ The domain prefix keeps a sign-in signature from being usable as a transaction s
 A verifier must check, in this order:
 
 1. the message parses and is in canonical form;
-2. `domain` equals the domain the request came from;
+2. `domain` equals the domain the request came from, and `URI` has an authority (`scheme://host...`) without user information whose host equals the domain's host (compared without case) and, when the domain has a port, whose port equals it;
 3. `nonce` equals the nonce the server issued for this session, and the nonce has not been used before;
-4. `Chain ID` is the expected network;
-5. `Expiration Time` is in the future, and `Not Before` and `Issued At` are not in the future (allowing a small clock skew); when `Expiration Time` is absent, the time elapsed since `Issued At` is at most a maximum age (default 10 minutes, configurable by the verifier);
+4. `Chain ID` is the expected network; the verifier must be given the expected chain id;
+5. `Expiration Time`, when present, is in the future, and `Not Before` and `Issued At` are not in the future (allowing a small clock skew); the time elapsed since `Issued At` is at most a maximum age (default 10 minutes, configurable by the verifier), also when `Expiration Time` is later;
 6. the classical public key derives to `address` and the ADR-36 signature verifies;
 7. the ML-DSA-87 signature verifies under the public key **registered on chain** for `address` (`/qorechain/pqc/v1/account/{address}`), not under a key supplied by the client.
 

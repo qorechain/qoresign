@@ -26,7 +26,8 @@ export type QoreSignErrorCode =
   | "KEY_MISMATCH"
   | "LANE_NOT_AVAILABLE"
   | "NETWORK_UNAVAILABLE"
-  | "SIMULATION_FAILED";
+  | "SIMULATION_FAILED"
+  | "TX_HASH_MISMATCH";
 
 /** Every error QoreSign throws on purpose. */
 export class QoreSignError extends Error {

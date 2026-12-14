@@ -18,8 +18,8 @@ use crate::sign::{classical_sign, classical_verify, pq_sign, pq_verify};
 
 /// Domain prefix of the ML-DSA-87 part of a SIWQ signature.
 pub const SIWQ_PQ_DOMAIN: &str = "qorechain-siwq-v1|";
-/// Default maximum age, in seconds, of a sign-in message that has no
-/// `expirationTime` (see [`VerifySiwqArgs::max_age_seconds`]).
+/// Default maximum age, in seconds, of a sign-in message, counted from
+/// `issuedAt` (see [`VerifySiwqArgs::max_age_seconds`]).
 pub const SIWQ_DEFAULT_MAX_AGE_SECONDS: i64 = 600;
 const HEADER: &str = " wants you to sign in with your QoreChain account:";
 
@@ -99,6 +99,69 @@ fn is_uri(s: &str) -> bool {
     }
     let rest = &s[colon + 1..];
     !rest.is_empty() && !rest.chars().any(is_js_space)
+}
+
+/// One DNS label: letters, digits and hyphens, not starting or ending with a hyphen.
+fn is_host_label(l: &str) -> bool {
+    !l.is_empty()
+        && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        && !l.starts_with('-')
+        && !l.ends_with('-')
+}
+
+/// A port: 1 to 5 digits, at most 65535.
+fn is_port(p: &str) -> bool {
+    (1..=5).contains(&p.len())
+        && p.bytes().all(|b| b.is_ascii_digit())
+        && p.parse::<u32>().is_ok_and(|n| n <= 65535)
+}
+
+/// Split a sign-in domain into host and port: a bare host (DNS name, IPv4 or
+/// bracketed IPv6) with an optional port, nothing else (no scheme, path,
+/// query, fragment or user information). `None` when `domain` is not one.
+fn split_domain(domain: &str) -> Option<(&str, Option<&str>)> {
+    let (host, rest) = if domain.starts_with('[') {
+        let end = domain.find(']')?;
+        let inner = &domain[1..end];
+        if inner.is_empty()
+            || !inner
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() || b == b':' || b == b'.')
+        {
+            return None;
+        }
+        (&domain[..=end], &domain[end + 1..])
+    } else {
+        let end = domain.find(':').unwrap_or(domain.len());
+        let host = &domain[..end];
+        if !host.split('.').all(is_host_label) {
+            return None;
+        }
+        (host, &domain[end..])
+    };
+    match rest {
+        "" => Some((host, None)),
+        _ => {
+            let port = rest.strip_prefix(':')?;
+            is_port(port).then_some((host, Some(port)))
+        }
+    }
+}
+
+/// The host and port of an absolute URI with an authority
+/// (`scheme://authority...`); `None` when it has none or carries user
+/// information.
+fn uri_host(uri: &str) -> Option<(&str, Option<&str>)> {
+    let sep = uri.find("://")?;
+    if !is_scheme(&uri[..sep]) {
+        return None;
+    }
+    let rest = &uri[sep + 3..];
+    let authority = &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())];
+    if authority.contains('@') {
+        return None;
+    }
+    split_domain(authority)
 }
 
 fn is_digits(s: &str, n: usize) -> bool {
@@ -223,8 +286,8 @@ pub fn parse_timestamp_ms(s: &str) -> Option<i64> {
 
 fn validate(f: &SiwqFields) -> Result<()> {
     check(
-        !f.domain.is_empty() && !f.domain.chars().any(|c| c == '/' || is_js_space(c)),
-        "domain must be a host (and optional port) without spaces or slashes",
+        split_domain(&f.domain).is_some(),
+        "domain must be a bare host with an optional port (no scheme, path or user information)",
     )?;
     check(f.scheme.as_deref().is_none_or(is_scheme), "invalid scheme")?;
     parse_address(&f.address)?;
@@ -510,8 +573,9 @@ pub struct VerifySiwqArgs<'a> {
     pub domain: &'a str,
     /// The nonce the server issued for this sign-in.
     pub nonce: &'a str,
-    /// Expected chain id; checked when set.
-    pub chain_id: Option<&'a str>,
+    /// The chain id the server expects, e.g. `qorechain-vladi`. Required: an
+    /// empty value is refused.
+    pub chain_id: &'a str,
     /// The account's registered ML-DSA-87 public key. Required unless `require_pq` is false.
     pub pq_public_key: Option<&'a [u8]>,
     /// Default true: a classical-only sign-in is refused.
@@ -520,20 +584,20 @@ pub struct VerifySiwqArgs<'a> {
     pub now_ms: Option<i64>,
     /// Allowed clock skew for `issuedAt` and `notBefore`, in seconds. Default 60.
     pub clock_skew_seconds: i64,
-    /// Maximum age of a message without `expirationTime`, in seconds, counted
-    /// from `issuedAt`. Default [`SIWQ_DEFAULT_MAX_AGE_SECONDS`] (10 minutes);
-    /// must be positive. Not used when the message has `expirationTime`.
+    /// Maximum age of a message, in seconds, counted from `issuedAt`, with or
+    /// without `expirationTime` (an earlier `expirationTime` still applies).
+    /// Default [`SIWQ_DEFAULT_MAX_AGE_SECONDS`] (10 minutes); must be positive.
     pub max_age_seconds: i64,
 }
 
 impl<'a> VerifySiwqArgs<'a> {
-    /// Defaults: PQ part required, no chain check, system clock, 60 s skew,
-    /// 10 minute maximum age for a message without `expirationTime`.
+    /// Defaults: PQ part required, system clock, 60 s skew, 10 minute maximum age.
     pub fn new(
         message: &'a str,
         signature: &'a SiwqSignature,
         domain: &'a str,
         nonce: &'a str,
+        chain_id: &'a str,
         pq_public_key: Option<&'a [u8]>,
     ) -> Self {
         Self {
@@ -541,7 +605,7 @@ impl<'a> VerifySiwqArgs<'a> {
             signature,
             domain,
             nonce,
-            chain_id: None,
+            chain_id,
             pq_public_key,
             require_pq: true,
             now_ms: None,
@@ -570,12 +634,20 @@ fn decode_b64(s: &str) -> Option<Vec<u8>> {
 
 /// Verify a sign-in. Returns the parsed fields.
 ///
-/// A message without `expirationTime` is refused once it is older than
-/// `max_age_seconds` (default 10 minutes), counted from `issuedAt`.
+/// Besides the signatures it checks: the domain equals `domain`; the URI's
+/// host equals the domain's host (and its port, when the domain has one); the
+/// chain id equals `chain_id`, which is required; the nonce equals `nonce`;
+/// and the message is at most `max_age_seconds` old (default 10 minutes),
+/// counted from `issuedAt`, even when its `expirationTime` is later.
 ///
 /// A timestamp outside the SIWQ grammar (an impossible date or time included)
 /// is refused as malformed, as it is by create, parse and sign.
 pub fn verify_siwq(args: &VerifySiwqArgs<'_>) -> Result<SiwqFields> {
+    if args.chain_id.is_empty() {
+        return Err(Error::InvalidArgument(
+            "chain_id is required: pass the chain id the server expects".into(),
+        ));
+    }
     let fields = parse_siwq_message(args.message)?;
     if fields.domain != args.domain {
         return Err(Error::SiwqDomainMismatch(format!(
@@ -583,16 +655,26 @@ pub fn verify_siwq(args: &VerifySiwqArgs<'_>) -> Result<SiwqFields> {
             fields.domain, args.domain
         )));
     }
+    let on_domain = match (split_domain(&fields.domain), uri_host(&fields.uri)) {
+        (Some((host, port)), Some((uri_host, uri_port))) => {
+            host.eq_ignore_ascii_case(uri_host) && (port.is_none() || port == uri_port)
+        }
+        _ => false,
+    };
+    if !on_domain {
+        return Err(Error::SiwqDomainMismatch(format!(
+            "the URI {} is not on {}",
+            fields.uri, fields.domain
+        )));
+    }
     if fields.nonce != args.nonce {
         return Err(Error::SiwqNonceMismatch("nonce does not match".into()));
     }
-    if let Some(chain_id) = args.chain_id {
-        if fields.chain_id != chain_id {
-            return Err(Error::SiwqChainMismatch(format!(
-                "message is for {}, expected {chain_id}",
-                fields.chain_id
-            )));
-        }
+    if fields.chain_id != args.chain_id {
+        return Err(Error::SiwqChainMismatch(format!(
+            "message is for {}, expected {}",
+            fields.chain_id, args.chain_id
+        )));
     }
     if args.max_age_seconds <= 0 {
         return Err(Error::InvalidArgument(
@@ -620,11 +702,9 @@ pub fn verify_siwq(args: &VerifySiwqArgs<'_>) -> Result<SiwqFields> {
     let Some(issued) = parse_timestamp_ms(&fields.issued_at).filter(|t| *t <= latest) else {
         return Err(Error::SiwqNotYetValid("issuedAt is in the future".into()));
     };
-    if fields.expiration_time.is_none()
-        && now.saturating_sub(issued) > args.max_age_seconds.saturating_mul(1000)
-    {
+    if now.saturating_sub(issued) > args.max_age_seconds.saturating_mul(1000) {
         return Err(Error::SiwqExpired(
-            "the sign-in message has no expirationTime and is older than the maximum age".into(),
+            "the sign-in message is older than the maximum age".into(),
         ));
     }
 

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from "vitest";
+import { sha256 } from "@noble/hashes/sha2.js";
 import {
   PROTOCOL_FEATURES_PATH,
+  broadcastTx,
   SIGN_BYTES_V2_FEATURE,
   assertPqLayerMatchesRegisteredKey,
   fetchPqKeyStatus,
@@ -21,6 +23,7 @@ import {
   signPqLayer,
   signSiwq,
   toBase64,
+  toHex,
 } from "../src/index.js";
 
 const MNEMONIC =
@@ -107,17 +110,40 @@ describe("sign-bytes version from the protocol feature switch", () => {
   it.each([
     ["an enabled switch on a legacy chain id with no plan applied", { status: 200, body: features(true) }, "v2", false],
     ["an enabled switch spelled as a string", { status: 200, body: features("true") }, "v2", false],
-    ["a listed but disabled switch", { status: 200, body: features(false) }, "v1", false],
+    ["a listed but disabled switch, no v2 plan applied", { status: 200, body: features(false) }, "v1", true],
     ["a route that is not served (404)", { status: 404, body: { code: 5, message: "Not Implemented" } }, "v1", true],
     ["a route that is not implemented (501)", { status: 501, body: {} }, "v1", true],
     ["an answer without a feature list", { status: 200, body: { features: "x" } }, "v1", true],
     ["an invalid enabled value", { status: 200, body: features(7) }, "v1", true],
-    ["a switch that is not listed (the list is authoritative)", { status: 200, body: features() }, "v1", false],
+    ["a switch that is not listed, no v2 plan applied", { status: 200, body: features() }, "v1", true],
   ] as const)("%s", async (_name, feature, want, fallback) => {
     const calls: string[] = [];
     const v = await resolveSignBytesVersion({ rest: "https://r", chainId: "qorechain-diana", fetch: mockFetch(noPlans(feature), calls) });
     expect(v).toBe(want);
     expect(calls).toEqual(fallback ? [featureCall, ...plans] : [featureCall]);
+  });
+
+  it("asks the applied plans when the switch is not listed or disabled, and never returns v1 once v2 is applied", async () => {
+    const appliedV2: Route = (url) =>
+      url.endsWith(PROTOCOL_FEATURES_PATH)
+        ? { status: 200, body: features() }
+        : { status: 200, body: { height: url.endsWith("v3.1.98") ? "10424000" : "0" } };
+    for (const chainId of ["qorechain-vladi", "qorechain-diana", "my-new-chain"]) {
+      expect(await resolveSignBytesVersion({ rest: "https://r", chainId, fetch: mockFetch(appliedV2) })).toBe("v2");
+    }
+    const disabledButApplied: Route = (url) =>
+      url.endsWith(PROTOCOL_FEATURES_PATH)
+        ? { status: 200, body: features(false) }
+        : { status: 200, body: { height: url.endsWith("v3.2.0") ? "2981742" : "0" } };
+    expect(await resolveSignBytesVersion({ rest: "https://r", chainId: "qorechain-vladi", fetch: mockFetch(disabledButApplied) })).toBe("v2");
+    // Not listed on a chain that is not one of the two v1 networks: v2.
+    const notListed: Route = (url) => (url.endsWith(PROTOCOL_FEATURES_PATH) ? { status: 200, body: features() } : { status: 200, body: {} });
+    expect(await resolveSignBytesVersion({ rest: "https://r", chainId: "my-new-chain", fetch: mockFetch(notListed) })).toBe("v2");
+    // A plan query that fails is an error, not a guess.
+    const plansDown: Route = (url) => (url.endsWith(PROTOCOL_FEATURES_PATH) ? { status: 200, body: features() } : { status: 500, body: {} });
+    expect(await code(resolveSignBytesVersion({ rest: "https://r", chainId: "qorechain-vladi", fetch: mockFetch(plansDown) }))).toBe(
+      "NETWORK_UNAVAILABLE",
+    );
   });
 
   it("falls back on an unreadable answer and on a request that fails", async () => {
@@ -157,6 +183,28 @@ describe("simulation", () => {
     expect(r.balanceDeltas).toEqual({ qor1a: { uqor: -1500n }, qor1b: { uqor: 1000n }, qor1fee: { uqor: 500n } });
   });
 
+  it("refuses a success answer without gas used or a result", async () => {
+    for (const body of [
+      {},
+      { result: { events } },
+      { gas_info: {}, result: { events } },
+      { gas_info: { gas_used: "" }, result: { events } },
+      { gas_info: { gas_used: "-1" }, result: { events } },
+      { gas_info: { gas_used: 1.5 }, result: { events } },
+      { gas_info: { gas_used: "166300" } },
+      { gas_info: { gas_used: "166300" }, result: [] },
+    ]) {
+      const fetch = mockFetch(() => ({ status: 200, body }));
+      expect(await code(simulateTx({ rest: "https://r", txBytes: new Uint8Array([1]), fetch, exactSimulation: true }))).toBe(
+        "NETWORK_UNAVAILABLE",
+      );
+    }
+    const ok = mockFetch(() => ({ status: 200, body: { gas_info: { gas_used: 166300 }, result: {} } }));
+    const r = await simulateTx({ rest: "https://r", txBytes: new Uint8Array([1]), fetch: ok, exactSimulation: true });
+    expect(r.gasUsed).toBe(166300n);
+    expect(r.events).toEqual([]);
+  });
+
   it("uses the wider margin on nodes before v3.2.5", () => {
     expect(suggestGasLimit(129_000n, false)).toBe(236_600n);
     expect(suggestGasLimit(166_300n, true)).toBe(171_626n);
@@ -177,40 +225,92 @@ describe("simulation", () => {
   });
 });
 
+/** The hash the network gives a transaction: upper-case hex SHA-256 of its bytes. */
+const hashOf = (b: Uint8Array) => toHex(sha256(b)).toUpperCase();
+const TX1 = new Uint8Array([1]);
+const TX2 = new Uint8Array([2]);
+
+describe("broadcast", () => {
+  it("reads the code, hash and log of an answer", async () => {
+    const fetch = mockFetch(() => ({ status: 200, body: { tx_response: { txhash: hashOf(TX1).toLowerCase(), code: "0", codespace: "", raw_log: "" } } }));
+    expect(await broadcastTx({ rest: "https://r", txBytes: TX1, fetch })).toEqual({ txhash: hashOf(TX1), code: 0, codespace: "", log: "" });
+  });
+
+  it("refuses an answer without an integer code or a transaction hash", async () => {
+    for (const tr of [
+      {},
+      { txhash: hashOf(TX1) },
+      { txhash: hashOf(TX1), code: null },
+      { txhash: hashOf(TX1), code: "x" },
+      { txhash: hashOf(TX1), code: 1.5 },
+      { txhash: hashOf(TX1), code: -1 },
+      { txhash: hashOf(TX1), code: 4294967296 },
+      { code: 0 },
+      { code: 0, txhash: "" },
+      { code: 0, txhash: "ABC" },
+      { code: 0, txhash: 7 },
+      { code: 0, txhash: hashOf(TX2) },
+    ]) {
+      const fetch = mockFetch(() => ({ status: 200, body: { tx_response: tr } }));
+      expect(await code(broadcastTx({ rest: "https://r", txBytes: TX1, fetch }))).toBe("NETWORK_UNAVAILABLE");
+    }
+  });
+});
+
 describe("broadcast with sign-bytes fallback", () => {
-  it("retries once with the other version after a pqc 21 refusal", async () => {
+  const refusal = (tx: Uint8Array) => ({ status: 200, body: { tx_response: { txhash: hashOf(tx), code: 21, codespace: "pqc", raw_log: "sign-bytes" } } });
+  const accepted = (tx: Uint8Array) => ({ status: 200, body: { tx_response: { txhash: hashOf(tx), code: 0, codespace: "" } } });
+  const signer = (used: string[]) => (v: "v1" | "v2") => (used.push(v), v === "v1" ? TX1 : TX2);
+
+  it("retries once with v2 after a pqc 21 refusal of a v1 transaction", async () => {
     const used: string[] = [];
     let n = 0;
     const fetch = mockFetch((url) => {
       if (!url.endsWith("/txs")) return { status: 200, body: { height: "0" } };
       n++;
-      return n === 1
-        ? { status: 200, body: { tx_response: { txhash: "", code: 21, codespace: "pqc", raw_log: "sign-bytes" } } }
-        : { status: 200, body: { tx_response: { txhash: "ABC", code: 0, codespace: "" } } };
+      return n === 1 ? refusal(TX1) : accepted(TX2);
     });
-    const res = await submitWithSignBytesFallback({
+    const res = await submitWithSignBytesFallback({ rest: "https://r", chainId: "qorechain-vladi", signBytesVersion: "v1", fetch, sign: signer(used) });
+    expect(used).toEqual(["v1", "v2"]);
+    expect(res).toMatchObject({ txhash: hashOf(TX2), code: 0, signBytesVersion: "v2" });
+  });
+
+  it("never signs over v1 again after a refusal of a v2 transaction, unless allowed", async () => {
+    const route: Route = (url, init) => (url.endsWith("/txs") ? (JSON.parse(init!.body!).tx_bytes === toBase64(TX2) ? refusal(TX2) : accepted(TX1)) : { status: 200, body: {} });
+    const used: string[] = [];
+    const res = await submitWithSignBytesFallback({ rest: "https://r", chainId: "qorechain-vladi", signBytesVersion: "v2", fetch: mockFetch(route), sign: signer(used) });
+    expect(used).toEqual(["v2"]);
+    expect(res).toMatchObject({ code: 21, codespace: "pqc", signBytesVersion: "v2" });
+
+    // A network answer that resolves to v2 is not undone by the refusal either.
+    const resolved: string[] = [];
+    const v2Net: Route = (url, init) => (url.endsWith(PROTOCOL_FEATURES_PATH) ? { status: 200, body: features(true) } : route(url, init));
+    const r2 = await submitWithSignBytesFallback({ rest: "https://r", chainId: "qorechain-vladi", fetch: mockFetch(v2Net), sign: signer(resolved) });
+    expect(resolved).toEqual(["v2"]);
+    expect(r2.signBytesVersion).toBe("v2");
+
+    const allowed: string[] = [];
+    const r3 = await submitWithSignBytesFallback({
       rest: "https://r",
       chainId: "qorechain-vladi",
-      signBytesVersion: "v1",
-      fetch,
-      sign: (v) => {
-        used.push(v);
-        return new Uint8Array([1]);
-      },
+      signBytesVersion: "v2",
+      allowV1Fallback: true,
+      fetch: mockFetch(route),
+      sign: signer(allowed),
     });
-    expect(used).toEqual(["v1", "v2"]);
-    expect(res).toMatchObject({ txhash: "ABC", code: 0, signBytesVersion: "v2" });
+    expect(allowed).toEqual(["v2", "v1"]);
+    expect(r3).toMatchObject({ code: 0, signBytesVersion: "v1" });
   });
 
   it("does not retry other refusals", async () => {
     const used: string[] = [];
-    const fetch = mockFetch(() => ({ status: 200, body: { tx_response: { txhash: "", code: 5, codespace: "sdk", raw_log: "insufficient funds" } } }));
+    const fetch = mockFetch(() => ({ status: 200, body: { tx_response: { txhash: hashOf(TX1), code: 5, codespace: "sdk", raw_log: "insufficient funds" } } }));
     const res = await submitWithSignBytesFallback({
       rest: "https://r",
       chainId: "qorechain-vladi",
       signBytesVersion: "v2",
       fetch,
-      sign: (v) => (used.push(v), new Uint8Array([1])),
+      sign: (v) => (used.push(v), TX1),
     });
     expect(used).toEqual(["v2"]);
     expect(res.code).toBe(5);
@@ -267,7 +367,12 @@ describe("checks against the registered key", () => {
     ).toBe("INVALID_ARGUMENT");
 
     // A network that verifies v1 (switch listed but off) accepts the v1 layer.
-    const off: Route = (url, init) => (url.endsWith(PROTOCOL_FEATURES_PATH) ? { status: 200, body: features(false) } : accountRoute(url, init));
+    const off: Route = (url, init) =>
+      url.endsWith(PROTOCOL_FEATURES_PATH)
+        ? { status: 200, body: features(false) }
+        : url.includes("applied_plan")
+          ? { status: 200, body: { plan: null } }
+          : accountRoute(url, init);
     expect(await assertPqLayerMatchesRegisteredKey({ ...args, fetch: mockFetch(off) })).toEqual({ valid: true, signBytesVersion: "v1" });
   });
 
@@ -289,6 +394,7 @@ describe("checks against the registered key", () => {
       signature,
       domain: "app.example.com",
       nonce: "noncenonce1",
+      chainId: "qorechain-diana",
       now: new Date("2026-10-27T10:00:30Z"),
     });
     expect(out.possessionProven).toBe(true);

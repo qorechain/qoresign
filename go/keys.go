@@ -10,9 +10,11 @@ import (
 	"crypto/sha512"
 	"encoding/binary"
 	"fmt"
+	"log/slog"
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/cosmos/btcutil/bech32"
 	bip39 "github.com/cosmos/go-bip39"
@@ -213,9 +215,20 @@ type DeriveClassicalOptions struct {
 	Index uint32
 	// Path overrides the default BIP-44 path.
 	Path string
-	// Passphrase is the optional BIP-39 passphrase.
+	// Passphrase is the optional BIP-39 passphrase. It changes the classical
+	// key and so the address, not the canonical ML-DSA-87 key (see
+	// DeriveCanonicalPqKey). A non-empty value logs PassphraseWarning once per
+	// process (log/slog, level Warn).
 	Passphrase string
 }
+
+// PassphraseWarning is the text DeriveClassicalKey logs when it is given a
+// BIP-39 passphrase.
+const PassphraseWarning = "a BIP-39 passphrase changes only the classical key and its address; " +
+	"the canonical ML-DSA-87 key (DeriveCanonicalPqKey) is derived from the mnemonic and the address " +
+	"and does not depend on the passphrase, so anyone with the mnemonic alone can derive it for that address"
+
+var passphraseWarnOnce sync.Once
 
 const hardened = 0x80000000
 
@@ -280,6 +293,11 @@ func bip32Derive(seed []byte, path []uint32) ([]byte, error) {
 }
 
 // DeriveClassicalKey derives the classical key at a BIP-32/BIP-44 path from a BIP-39 mnemonic.
+//
+// opts.Passphrase (the BIP-39 passphrase) changes the classical key and so
+// the address. It does not protect the canonical ML-DSA-87 key, which is
+// derived from the mnemonic and the address only. A non-empty passphrase logs
+// PassphraseWarning once per process with log/slog at level Warn.
 func DeriveClassicalKey(mnemonic string, opts DeriveClassicalOptions) (ClassicalKey, error) {
 	t := opts.Type
 	if t == "" {
@@ -288,6 +306,9 @@ func DeriveClassicalKey(mnemonic string, opts DeriveClassicalOptions) (Classical
 	m, err := checkMnemonic(mnemonic)
 	if err != nil {
 		return ClassicalKey{}, err
+	}
+	if opts.Passphrase != "" {
+		passphraseWarnOnce.Do(func() { slog.Warn("qoresign: " + PassphraseWarning) })
 	}
 	path := opts.Path
 	if path == "" {
@@ -342,6 +363,11 @@ const CanonicalDerivationDomain = "qorechain:pqc:v1"
 // wallet using it signs with the key that is already registered for the
 // account. The key is bound to the address: the same mnemonic gives a
 // different key for every account.
+//
+// The key does not depend on a BIP-39 passphrase. A passphrase given to
+// DeriveClassicalKey changes only the classical key and the address; anyone
+// who has the mnemonic and knows the address can derive this key without
+// the passphrase.
 func DeriveCanonicalPqKey(mnemonic, address string) (PqKeyPair, error) {
 	m, err := checkMnemonic(mnemonic)
 	if err != nil {

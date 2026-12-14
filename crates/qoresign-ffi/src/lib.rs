@@ -147,6 +147,11 @@ impl From<core::AccountAddress> for AccountAddress {
 /// Derive the classical key from a BIP-39 mnemonic, at `path` when set,
 /// otherwise on the default path for `index` (`m/44'/118'/0'/0/i` or
 /// `m/44'/60'/0'/0/i`).
+///
+/// `passphrase` (the BIP-39 passphrase) changes the classical key and so the
+/// address. It does not protect the canonical ML-DSA-87 key, which is derived
+/// from the mnemonic and the address only. When a passphrase is used, show
+/// the user the text `passphrase_warning` returns.
 #[uniffi::export(default(index = 0, path = None, passphrase = ""))]
 pub fn derive_classical_key(
     mnemonic: String,
@@ -206,9 +211,23 @@ pub fn classical_key_type_for(
 
 /// The canonical ML-DSA-87 key of an account, as QoreChain wallets derive it:
 /// seed = SHAKE256("qorechain:pqc:v1|" + bech32Address + "|" + mnemonic, 32 bytes).
+///
+/// The key does not depend on a BIP-39 passphrase: a passphrase given to
+/// `derive_classical_key` changes only the classical key and the address, and
+/// anyone who has the mnemonic and knows the address can derive this key
+/// without it.
 #[uniffi::export]
 pub fn derive_canonical_pq_key(mnemonic: String, address: String) -> Result<PqKeyPair> {
     Ok(core::derive_canonical_pq_key(&mnemonic, &address)?.into())
+}
+
+/// The warning to show the user when `passphrase` is passed to
+/// `derive_classical_key` in a flow that also derives the canonical ML-DSA-87
+/// key: the passphrase changes only the classical key and the address, not
+/// the canonical ML-DSA-87 key. Null for an empty passphrase.
+#[uniffi::export]
+pub fn passphrase_warning(passphrase: String) -> Option<String> {
+    core::passphrase_warning(&passphrase).map(str::to_owned)
 }
 
 /// DRAFT hardened-only HD derivation of an ML-DSA-87 key. Not bound to an
@@ -792,14 +811,15 @@ pub fn sign_siwq(
     Ok(core::sign_siwq(&message, &classical, pq.as_ref(), hedged)?.into())
 }
 
-/// Verify a sign-in and return its fields. `now_ms` is Unix milliseconds;
-/// null reads the system clock. A classical-only sign-in is refused unless
-/// `require_pq` is false. A message without an expiration time is refused
-/// once it is older than `max_age_seconds` (default 600, must be positive),
-/// counted from its issued-at time.
+/// Verify a sign-in and return its fields. `chain_id` is the chain id the
+/// server expects and is required. `now_ms` is Unix milliseconds; null reads
+/// the system clock. A classical-only sign-in is refused unless `require_pq`
+/// is false. The URI's host must equal the domain's host (and its port, when
+/// the domain has one). A message is refused once it is older than
+/// `max_age_seconds` (default 600, must be positive), counted from its
+/// issued-at time, even when its expiration time is later.
 #[uniffi::export(default(
     pq_public_key = None,
-    chain_id = None,
     require_pq = true,
     now_ms = None,
     clock_skew_seconds = 60,
@@ -811,8 +831,8 @@ pub fn verify_siwq(
     signature: SiwqSignature,
     domain: String,
     nonce: String,
+    chain_id: String,
     pq_public_key: Option<Vec<u8>>,
-    chain_id: Option<String>,
     require_pq: bool,
     now_ms: Option<i64>,
     clock_skew_seconds: i64,
@@ -824,7 +844,7 @@ pub fn verify_siwq(
         signature: &signature,
         domain: &domain,
         nonce: &nonce,
-        chain_id: chain_id.as_deref(),
+        chain_id: &chain_id,
         pq_public_key: pq_public_key.as_deref(),
         require_pq,
         now_ms,

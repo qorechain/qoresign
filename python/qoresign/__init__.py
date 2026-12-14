@@ -9,6 +9,7 @@ Every failure raises ``QoreSignError.Failure`` with ``code`` (stable across
 implementations, for example ``INVALID_MNEMONIC``) and ``detail``.
 """
 
+import warnings as _warnings
 from importlib import metadata as _metadata
 
 from ._ffi import qoresign_ffi as _ffi
@@ -34,6 +35,25 @@ ML_DSA_87_SEED_LENGTH = 32
 PQC_HYBRID_TYPE_URL = "/qorechain.pqc.v1.PQCHybridSignature"
 #: Type URL of the key registration message.
 MSG_REGISTER_PQC_KEY_V2_TYPE_URL = "/qorechain.pqc.v1.MsgRegisterPQCKeyV2"
+
+
+
+def derive_classical_key(mnemonic, key_type, index=0, path=None, passphrase=""):
+    """Derive the classical key from a BIP-39 mnemonic.
+
+    At ``path`` when set, otherwise on the default path for ``index``.
+
+    ``passphrase`` (the BIP-39 passphrase) changes the classical key and so the
+    address. It does not protect the canonical ML-DSA-87 key
+    (``derive_canonical_pq_key``), which is derived from the mnemonic and the
+    address only. A non-empty passphrase emits a ``UserWarning`` with the text
+    of ``passphrase_warning``.
+    """
+    notice = _ffi.passphrase_warning(passphrase)
+    if notice is not None:
+        _warnings.warn("qoresign: " + notice, UserWarning, stacklevel=2)
+    return _ffi.derive_classical_key(mnemonic, key_type, index=index, path=path, passphrase=passphrase)
+
 
 __all__ = [
     "ACCOUNT_PREFIX",

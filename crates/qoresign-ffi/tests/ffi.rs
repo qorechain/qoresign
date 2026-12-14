@@ -347,8 +347,8 @@ fn siwq() {
         from_vector.clone(),
         "app.example.com".into(),
         "a1b2c3d4e5".into(),
+        c.chain_id.clone(),
         Some(c.pq.public_key.clone()),
-        Some(c.chain_id.clone()),
         true,
         Some(now),
         60,
@@ -362,8 +362,8 @@ fn siwq() {
             from_vector.clone(),
             domain.into(),
             nonce.into(),
+            c.chain_id.clone(),
             Some(c.pq.public_key.clone()),
-            None,
             true,
             Some(now_ms),
             60,
@@ -403,8 +403,8 @@ fn siwq() {
             no_exp_sig.clone(),
             "app.example.com".into(),
             "a1b2c3d4e5".into(),
+            c.chain_id.clone(),
             Some(c.pq.public_key.clone()),
-            None,
             true,
             Some(now_ms),
             60,
@@ -415,6 +415,43 @@ fn siwq() {
     assert_eq!(code(verify_age(issued + 600_001, 600)), "SIWQ_EXPIRED");
     assert!(verify_age(issued + 3_000_000, 3600).is_ok());
     assert_eq!(code(verify_age(issued, 0)), "INVALID_ARGUMENT");
+
+    // The maximum age also caps a message whose expiration time is later.
+    let capped = verify_siwq(
+        message.clone(),
+        from_vector.clone(),
+        "app.example.com".into(),
+        "a1b2c3d4e5".into(),
+        c.chain_id.clone(),
+        Some(c.pq.public_key.clone()),
+        true,
+        Some(issued + 31_000),
+        60,
+        30,
+    );
+    assert_eq!(code(capped), "SIWQ_EXPIRED");
+
+    // The chain id is required.
+    let no_chain = verify_siwq(
+        message.clone(),
+        from_vector.clone(),
+        "app.example.com".into(),
+        "a1b2c3d4e5".into(),
+        String::new(),
+        Some(c.pq.public_key.clone()),
+        true,
+        Some(now),
+        60,
+        600,
+    );
+    assert_eq!(code(no_chain), "INVALID_ARGUMENT");
+}
+
+#[test]
+fn passphrase_warning_text() {
+    assert_eq!(passphrase_warning(String::new()), None);
+    let w = passphrase_warning("extra words".into()).unwrap();
+    assert!(w.contains("does not depend on the passphrase"));
 }
 
 #[test]

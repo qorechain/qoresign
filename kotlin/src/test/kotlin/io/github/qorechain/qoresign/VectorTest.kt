@@ -212,7 +212,7 @@ class VectorTest {
         assertEquals(SiwqSignatureType.ML_DSA87_HYBRID, fromVector.signatureType)
 
         val nowMs = Instant.parse(q.str("verifyAt")).toEpochMilli()
-        val verified = verifySiwq(message, fromVector, "app.example.com", "a1b2c3d4e5", pq.publicKey, chainId, nowMs = nowMs)
+        val verified = verifySiwq(message, fromVector, "app.example.com", "a1b2c3d4e5", chainId, pq.publicKey, nowMs = nowMs)
         assertEquals(parsed, verified)
 
         fun code(
@@ -221,7 +221,10 @@ class VectorTest {
             now: Long = nowMs,
             key: ByteArray? = pq.publicKey,
             sig: SiwqSignature = fromVector,
-        ) = errorCode { verifySiwq(message, sig, domain, nonce, key, nowMs = now) }
+            chain: String = chainId,
+        ) = errorCode { verifySiwq(message, sig, domain, nonce, chain, key, nowMs = now) }
+        assertEquals("INVALID_ARGUMENT", code(chain = ""))
+        assertEquals("SIWQ_CHAIN_MISMATCH", code(chain = "qorechain-vladi"))
         assertEquals("SIWQ_DOMAIN_MISMATCH", code(domain = "evil.example.com"))
         assertEquals("SIWQ_NONCE_MISMATCH", code(nonce = "zzzzzzzzzz"))
         assertEquals("SIWQ_EXPIRED", code(now = nowMs + 3_600_000))
@@ -246,14 +249,20 @@ class VectorTest {
         val issued = Instant.parse(f.str("issuedAt")).toEpochMilli()
 
         fun code(now: Long, maxAgeSeconds: Long = 600L) = errorCode {
-            verifySiwq(message, signature, "app.example.com", "a1b2c3d4e5", pq.publicKey, nowMs = now, maxAgeSeconds = maxAgeSeconds)
+            verifySiwq(message, signature, "app.example.com", "a1b2c3d4e5", fields.chainId, pq.publicKey, nowMs = now, maxAgeSeconds = maxAgeSeconds)
         }
         // Without an expiration time the default maximum age is 600 seconds.
-        assertNull(errorCode { verifySiwq(message, signature, "app.example.com", "a1b2c3d4e5", pq.publicKey, nowMs = issued + 600_000) })
-        assertEquals("SIWQ_EXPIRED", errorCode { verifySiwq(message, signature, "app.example.com", "a1b2c3d4e5", pq.publicKey, nowMs = issued + 600_001) })
+        assertNull(errorCode { verifySiwq(message, signature, "app.example.com", "a1b2c3d4e5", fields.chainId, pq.publicKey, nowMs = issued + 600_000) })
+        assertEquals("SIWQ_EXPIRED", errorCode { verifySiwq(message, signature, "app.example.com", "a1b2c3d4e5", fields.chainId, pq.publicKey, nowMs = issued + 600_001) })
         assertNull(code(issued + 3_540_000, maxAgeSeconds = 3600))
         assertEquals("SIWQ_EXPIRED", code(issued + 31_000, maxAgeSeconds = 30))
         assertEquals("INVALID_ARGUMENT", code(issued, maxAgeSeconds = 0))
+    }
+
+    @Test
+    fun passphraseWarning() {
+        assertNull(passphraseWarning(""))
+        assertTrue(passphraseWarning("extra words")!!.contains("does not depend on the passphrase"))
     }
 
     @Test

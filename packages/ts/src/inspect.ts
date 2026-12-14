@@ -3,7 +3,8 @@
 // Reading a committed transaction back: its messages, signer, fee and the
 // state of its ML-DSA-87 layer, plus an account's EVM authorization window.
 
-import { fromBase64, toBase64 } from "./bytes.js";
+import { sha256 } from "@noble/hashes/sha2.js";
+import { fromBase64, toBase64, toHex } from "./bytes.js";
 import { QoreSignError } from "./errors.js";
 import { addressFromPublicKey, type ClassicalKeyType } from "./keys.js";
 import { pqLayerVersionOption, type PqLayerVersionOptions } from "./layer-version.js";
@@ -15,12 +16,15 @@ import { verifyPqLayer, type PqLayerResult } from "./verify.js";
 /**
  * How a transaction is protected, using the same classification as the public
  * QoreChain explorer:
- * - `pqc`: carries the ML-DSA-87 layer (hybrid signature);
+ * - `pqc`: carries the ML-DSA-87 layer, and both its classical signature and
+ *   the layer verify (the layer against the key the signer has registered now);
+ * - `pqc-layer-present`: carries the ML-DSA-87 layer, but the classical
+ *   signature or the layer could not be verified, or did not verify;
  * - `enrollment`: registers an account's ML-DSA-87 key, which is signed with the classical key by design;
  * - `shake`: a native-lane transaction without the layer;
  * - `classical`: an EVM-lane transaction (secp256k1 only).
  */
-export type TxSecurityTier = "pqc" | "enrollment" | "shake" | "classical";
+export type TxSecurityTier = "pqc" | "pqc-layer-present" | "enrollment" | "shake" | "classical";
 
 const KEY_MANAGEMENT_TYPES = [
   "/qorechain.pqc.v1.MsgRegisterPQCKey",
@@ -140,6 +144,8 @@ async function fetchTxBytes(f: FetchLike, opts: { rest: string; rpc?: string; tx
  * state of its ML-DSA-87 layer and its security tier. Returns `undefined`
  * when the network does not know the hash. Pass `rpc` to read the exact
  * committed bytes from an RPC node; otherwise the REST gateway re-encodes them.
+ * The bytes must hash (SHA-256) to `txhash`; otherwise it throws
+ * `TX_HASH_MISMATCH` and decodes nothing.
  *
  * The layer is checked over the one sign-bytes version the network verifies
  * now ({@link resolveSignBytesVersion}). For a transaction committed before
@@ -159,6 +165,9 @@ export async function inspectTransaction(
   if (status >= 400 || !tr) throw new QoreSignError("NETWORK_UNAVAILABLE", `could not read transaction ${txhash} (HTTP ${status})`);
 
   const txBytes = await fetchTxBytes(f, { rest: opts.rest, rpc: opts.rpc, txhash, txJson: body.tx });
+  if (toHex(sha256(txBytes)).toUpperCase() !== txhash) {
+    throw new QoreSignError("TX_HASH_MISMATCH", `the transaction bytes the network returned do not hash to ${txhash}`);
+  }
   const raw = decodeTxRaw(txBytes);
   const messages: InspectedTransaction["messages"] = [];
   let memo = "";
@@ -186,7 +195,8 @@ export async function inspectTransaction(
   };
 
   const isEvm = messages.some((m) => m.typeUrl.endsWith("MsgEthereumTx"));
-  if (layers.length > 0) out.tier = "pqc";
+  // Decided at the end: "pqc" needs both signatures verified.
+  if (layers.length > 0) out.tier = "pqc-layer-present";
   else if (messages.some((m) => KEY_MANAGEMENT_TYPES.includes(m.typeUrl))) out.tier = "enrollment";
   else if (isEvm) out.tier = "classical";
 
@@ -227,6 +237,7 @@ export async function inspectTransaction(
   } else if (layers.length > 0) {
     out.pqLayer.reason = "the transaction has no signer info to check the layer against";
   }
+  if (layers.length > 0 && out.classicalSignatureValid === true && out.pqLayer.verified === true) out.tier = "pqc";
   return out;
 }
 

@@ -429,7 +429,7 @@ func TestSiwqTimestampVectors(t *testing.T) {
 			t.Errorf("%s: sign: %v", ts, err)
 		}
 		_, err := qoresign.VerifySiwq(qoresign.VerifySiwqOptions{
-			Message: msg, Signature: sig, Domain: "app.example.com", Nonce: "a1b2c3d4e5",
+			Message: msg, Signature: sig, Domain: "app.example.com", Nonce: "a1b2c3d4e5", ChainID: "qorechain-diana",
 			PqPublicKey: pq.PublicKey, Now: time.Date(2026, 10, 27, 10, 0, 30, 0, time.UTC),
 		})
 		if errCode(err) != qoresign.CodeSiwqMalformed {

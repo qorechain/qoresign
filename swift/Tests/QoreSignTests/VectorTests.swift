@@ -233,16 +233,18 @@ final class VectorTests: XCTestCase {
         let nowMs = Int64(verifyAt.timeIntervalSince1970 * 1000)
         let verified = try verifySiwq(
             message: message, signature: fromVector, domain: "app.example.com", nonce: "a1b2c3d4e5",
-            pqPublicKey: pq.publicKey, chainId: chainId, nowMs: nowMs)
+            chainId: chainId, pqPublicKey: pq.publicKey, nowMs: nowMs)
         XCTAssertEqual(verified, parsed)
 
-        func verifyCode(domain: String = "app.example.com", nonce: String = "a1b2c3d4e5",
+        func verifyCode(domain: String = "app.example.com", nonce: String = "a1b2c3d4e5", chain: String? = nil,
                         nowMs: Int64, pqPublicKey: Data?, signature: SiwqSignature) -> String? {
             errorCode {
                 _ = try verifySiwq(message: message, signature: signature, domain: domain, nonce: nonce,
-                                   pqPublicKey: pqPublicKey, nowMs: nowMs)
+                                   chainId: chain ?? chainId, pqPublicKey: pqPublicKey, nowMs: nowMs)
             }
         }
+        XCTAssertEqual(verifyCode(chain: "", nowMs: nowMs, pqPublicKey: pq.publicKey, signature: fromVector), "INVALID_ARGUMENT")
+        XCTAssertEqual(verifyCode(chain: "qorechain-vladi", nowMs: nowMs, pqPublicKey: pq.publicKey, signature: fromVector), "SIWQ_CHAIN_MISMATCH")
         XCTAssertEqual(verifyCode(domain: "evil.example.com", nowMs: nowMs, pqPublicKey: pq.publicKey, signature: fromVector), "SIWQ_DOMAIN_MISMATCH")
         XCTAssertEqual(verifyCode(nonce: "zzzzzzzzzz", nowMs: nowMs, pqPublicKey: pq.publicKey, signature: fromVector), "SIWQ_NONCE_MISMATCH")
         XCTAssertEqual(verifyCode(nowMs: nowMs + 3_600_000, pqPublicKey: pq.publicKey, signature: fromVector), "SIWQ_EXPIRED")
@@ -266,11 +268,12 @@ final class VectorTests: XCTestCase {
             errorCode {
                 if let maxAgeSeconds {
                     _ = try verifySiwq(message: message, signature: signature, domain: "app.example.com",
-                                       nonce: "a1b2c3d4e5", pqPublicKey: self.pq.publicKey, nowMs: nowMs,
-                                       maxAgeSeconds: maxAgeSeconds)
+                                       nonce: "a1b2c3d4e5", chainId: fields.chainId, pqPublicKey: self.pq.publicKey,
+                                       nowMs: nowMs, maxAgeSeconds: maxAgeSeconds)
                 } else {
                     _ = try verifySiwq(message: message, signature: signature, domain: "app.example.com",
-                                       nonce: "a1b2c3d4e5", pqPublicKey: self.pq.publicKey, nowMs: nowMs)
+                                       nonce: "a1b2c3d4e5", chainId: fields.chainId, pqPublicKey: self.pq.publicKey,
+                                       nowMs: nowMs)
                 }
             }
         }
@@ -280,6 +283,11 @@ final class VectorTests: XCTestCase {
         XCTAssertNil(verifyCode(nowMs: issued + 3_540_000, maxAgeSeconds: 3600))
         XCTAssertEqual(verifyCode(nowMs: issued + 31_000, maxAgeSeconds: 30), "SIWQ_EXPIRED")
         XCTAssertEqual(verifyCode(nowMs: issued, maxAgeSeconds: 0), "INVALID_ARGUMENT")
+    }
+
+    func testPassphraseWarning() {
+        XCTAssertNil(passphraseWarning(passphrase: ""))
+        XCTAssertTrue(passphraseWarning(passphrase: "extra words")?.contains("does not depend on the passphrase") ?? false)
     }
 
     func testMessage() throws {

@@ -789,6 +789,8 @@ internal interface UniffiForeignFutureCompleteVoid : com.sun.jna.Callback {
 
 
 
+
+
 // For large crates we prevent `MethodTooLargeException` (see #2340)
 // N.B. the name of the extension is very misleading, since it is 
 // rather `InterfaceTooLargeException`, caused by too many methods 
@@ -851,6 +853,8 @@ fun uniffi_qoresign_ffi_checksum_func_message_signature_to_json(
 fun uniffi_qoresign_ffi_checksum_func_parse_address(
 ): Short
 fun uniffi_qoresign_ffi_checksum_func_parse_siwq_message(
+): Short
+fun uniffi_qoresign_ffi_checksum_func_passphrase_warning(
 ): Short
 fun uniffi_qoresign_ffi_checksum_func_pq_key_from_seed(
 ): Short
@@ -975,6 +979,8 @@ fun uniffi_qoresign_ffi_fn_func_parse_address(`address`: RustBuffer.ByValue,unif
 ): RustBuffer.ByValue
 fun uniffi_qoresign_ffi_fn_func_parse_siwq_message(`message`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
+fun uniffi_qoresign_ffi_fn_func_passphrase_warning(`passphrase`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
 fun uniffi_qoresign_ffi_fn_func_pq_key_from_seed(`seed`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_qoresign_ffi_fn_func_proof_of_possession_message(`chainId`: RustBuffer.ByValue,`account`: RustBuffer.ByValue,`publicKey`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -1003,7 +1009,7 @@ fun uniffi_qoresign_ffi_fn_func_verify_pq_layer(`chainId`: RustBuffer.ByValue,`b
 ): RustBuffer.ByValue
 fun uniffi_qoresign_ffi_fn_func_verify_proof_of_possession(`chainId`: RustBuffer.ByValue,`account`: RustBuffer.ByValue,`publicKey`: RustBuffer.ByValue,`proof`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): Byte
-fun uniffi_qoresign_ffi_fn_func_verify_siwq(`message`: RustBuffer.ByValue,`signature`: RustBuffer.ByValue,`domain`: RustBuffer.ByValue,`nonce`: RustBuffer.ByValue,`pqPublicKey`: RustBuffer.ByValue,`chainId`: RustBuffer.ByValue,`requirePq`: Byte,`nowMs`: RustBuffer.ByValue,`clockSkewSeconds`: Long,`maxAgeSeconds`: Long,uniffi_out_err: UniffiRustCallStatus, 
+fun uniffi_qoresign_ffi_fn_func_verify_siwq(`message`: RustBuffer.ByValue,`signature`: RustBuffer.ByValue,`domain`: RustBuffer.ByValue,`nonce`: RustBuffer.ByValue,`chainId`: RustBuffer.ByValue,`pqPublicKey`: RustBuffer.ByValue,`requirePq`: Byte,`nowMs`: RustBuffer.ByValue,`clockSkewSeconds`: Long,`maxAgeSeconds`: Long,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun ffi_qoresign_ffi_rustbuffer_alloc(`size`: Long,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
@@ -1164,10 +1170,10 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_qoresign_ffi_checksum_func_default_hd_path() != 42969.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_qoresign_ffi_checksum_func_derive_canonical_pq_key() != 43342.toShort()) {
+    if (lib.uniffi_qoresign_ffi_checksum_func_derive_canonical_pq_key() != 3790.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_qoresign_ffi_checksum_func_derive_classical_key() != 37564.toShort()) {
+    if (lib.uniffi_qoresign_ffi_checksum_func_derive_classical_key() != 42869.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_qoresign_ffi_checksum_func_derive_hd_pq_key() != 37998.toShort()) {
@@ -1201,6 +1207,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_qoresign_ffi_checksum_func_parse_siwq_message() != 12292.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_qoresign_ffi_checksum_func_passphrase_warning() != 32564.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_qoresign_ffi_checksum_func_pq_key_from_seed() != 36706.toShort()) {
@@ -1245,7 +1254,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_qoresign_ffi_checksum_func_verify_proof_of_possession() != 48696.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_qoresign_ffi_checksum_func_verify_siwq() != 40434.toShort()) {
+    if (lib.uniffi_qoresign_ffi_checksum_func_verify_siwq() != 305.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
 }
@@ -3479,6 +3488,11 @@ public object FfiConverterSequenceString: FfiConverterRustBuffer<List<kotlin.Str
         /**
          * The canonical ML-DSA-87 key of an account, as QoreChain wallets derive it:
          * seed = SHAKE256("qorechain:pqc:v1|" + bech32Address + "|" + mnemonic, 32 bytes).
+         *
+         * The key does not depend on a BIP-39 passphrase: a passphrase given to
+         * `derive_classical_key` changes only the classical key and the address, and
+         * anyone who has the mnemonic and knows the address can derive this key
+         * without it.
          */
     @Throws(QoreSignException::class) fun `deriveCanonicalPqKey`(`mnemonic`: kotlin.String, `address`: kotlin.String): PqKeyPair {
             return FfiConverterTypePqKeyPair.lift(
@@ -3494,6 +3508,11 @@ public object FfiConverterSequenceString: FfiConverterRustBuffer<List<kotlin.Str
          * Derive the classical key from a BIP-39 mnemonic, at `path` when set,
          * otherwise on the default path for `index` (`m/44'/118'/0'/0/i` or
          * `m/44'/60'/0'/0/i`).
+         *
+         * `passphrase` (the BIP-39 passphrase) changes the classical key and so the
+         * address. It does not protect the canonical ML-DSA-87 key, which is derived
+         * from the mnemonic and the address only. When a passphrase is used, show
+         * the user the text `passphrase_warning` returns.
          */
     @Throws(QoreSignException::class) fun `deriveClassicalKey`(`mnemonic`: kotlin.String, `keyType`: ClassicalKeyType, `index`: kotlin.UInt = 0u, `path`: kotlin.String? = null, `passphrase`: kotlin.String = ""): ClassicalKey {
             return FfiConverterTypeClassicalKey.lift(
@@ -3639,6 +3658,21 @@ public object FfiConverterSequenceString: FfiConverterRustBuffer<List<kotlin.Str
     uniffiRustCallWithError(QoreSignException) { _status ->
     UniffiLib.INSTANCE.uniffi_qoresign_ffi_fn_func_parse_siwq_message(
         FfiConverterString.lower(`message`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * The warning to show the user when `passphrase` is passed to
+         * `derive_classical_key` in a flow that also derives the canonical ML-DSA-87
+         * key: the passphrase changes only the classical key and the address, not
+         * the canonical ML-DSA-87 key. Null for an empty passphrase.
+         */ fun `passphraseWarning`(`passphrase`: kotlin.String): kotlin.String? {
+            return FfiConverterOptionalString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_qoresign_ffi_fn_func_passphrase_warning(
+        FfiConverterString.lower(`passphrase`),_status)
 }
     )
     }
@@ -3825,17 +3859,19 @@ public object FfiConverterSequenceString: FfiConverterRustBuffer<List<kotlin.Str
     
 
         /**
-         * Verify a sign-in and return its fields. `now_ms` is Unix milliseconds;
-         * null reads the system clock. A classical-only sign-in is refused unless
-         * `require_pq` is false. A message without an expiration time is refused
-         * once it is older than `max_age_seconds` (default 600, must be positive),
-         * counted from its issued-at time.
+         * Verify a sign-in and return its fields. `chain_id` is the chain id the
+         * server expects and is required. `now_ms` is Unix milliseconds; null reads
+         * the system clock. A classical-only sign-in is refused unless `require_pq`
+         * is false. The URI's host must equal the domain's host (and its port, when
+         * the domain has one). A message is refused once it is older than
+         * `max_age_seconds` (default 600, must be positive), counted from its
+         * issued-at time, even when its expiration time is later.
          */
-    @Throws(QoreSignException::class) fun `verifySiwq`(`message`: kotlin.String, `signature`: SiwqSignature, `domain`: kotlin.String, `nonce`: kotlin.String, `pqPublicKey`: kotlin.ByteArray? = null, `chainId`: kotlin.String? = null, `requirePq`: kotlin.Boolean = true, `nowMs`: kotlin.Long? = null, `clockSkewSeconds`: kotlin.Long = 60L, `maxAgeSeconds`: kotlin.Long = 600L): SiwqFields {
+    @Throws(QoreSignException::class) fun `verifySiwq`(`message`: kotlin.String, `signature`: SiwqSignature, `domain`: kotlin.String, `nonce`: kotlin.String, `chainId`: kotlin.String, `pqPublicKey`: kotlin.ByteArray? = null, `requirePq`: kotlin.Boolean = true, `nowMs`: kotlin.Long? = null, `clockSkewSeconds`: kotlin.Long = 60L, `maxAgeSeconds`: kotlin.Long = 600L): SiwqFields {
             return FfiConverterTypeSiwqFields.lift(
     uniffiRustCallWithError(QoreSignException) { _status ->
     UniffiLib.INSTANCE.uniffi_qoresign_ffi_fn_func_verify_siwq(
-        FfiConverterString.lower(`message`),FfiConverterTypeSiwqSignature.lower(`signature`),FfiConverterString.lower(`domain`),FfiConverterString.lower(`nonce`),FfiConverterOptionalByteArray.lower(`pqPublicKey`),FfiConverterOptionalString.lower(`chainId`),FfiConverterBoolean.lower(`requirePq`),FfiConverterOptionalLong.lower(`nowMs`),FfiConverterLong.lower(`clockSkewSeconds`),FfiConverterLong.lower(`maxAgeSeconds`),_status)
+        FfiConverterString.lower(`message`),FfiConverterTypeSiwqSignature.lower(`signature`),FfiConverterString.lower(`domain`),FfiConverterString.lower(`nonce`),FfiConverterString.lower(`chainId`),FfiConverterOptionalByteArray.lower(`pqPublicKey`),FfiConverterBoolean.lower(`requirePq`),FfiConverterOptionalLong.lower(`nowMs`),FfiConverterLong.lower(`clockSkewSeconds`),FfiConverterLong.lower(`maxAgeSeconds`),_status)
 }
     )
     }

@@ -78,8 +78,8 @@ fields = qs.verify_siwq(
     qs.siwq_signature_from_json(sig_json), # the signature the wallet returned
     "app.example.com",                     # your domain
     nonce,                                 # the nonce you issued
+    "qorechain-vladi",                     # the chain id you expect (required)
     pq_public_key=registered_pq_key,       # the account's key registered on chain
-    chain_id="qorechain-vladi",
 )
 print(fields.address)  # qor1...
 ```
@@ -101,9 +101,11 @@ Byte fields are `bytes`; records are plain classes with keyword-only
 constructors and value equality. Optional arguments default to the same
 values as the TypeScript package (v2 sign-bytes, deterministic ML-DSA-87,
 hybrid mode). `verify_siwq(..., now_ms=...)` takes Unix milliseconds; `None`
-reads the system clock. A sign-in message without an expiration time is
-accepted for `max_age_seconds` after its issued-at time (default 600; pass a
-positive value to change it). Format constants (`ML_DSA_87_SIGNATURE_LENGTH`,
+reads the system clock. A sign-in message is accepted for at most
+`max_age_seconds` after its issued-at time, also when its expiration time is
+later (default 600; pass a positive value to change it). `derive_classical_key`
+with a BIP-39 passphrase emits a `UserWarning`: the passphrase changes only the
+classical key and address, not the canonical ML-DSA-87 key. Format constants (`ML_DSA_87_SIGNATURE_LENGTH`,
 `PQC_HYBRID_TYPE_URL`, ...) are module attributes.
 
 ## Build locally

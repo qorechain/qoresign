@@ -150,9 +150,41 @@ func isSiwqTimestamp(s string) bool {
 	return ok
 }
 
+// domainRe matches a sign-in domain: a DNS name, an IPv4 address or a
+// bracketed IPv6 address, with an optional port.
+var domainRe = regexp.MustCompile(`^((?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*|\[[0-9A-Fa-f:.]+\]))(?::([0-9]{1,5}))?$`)
+
+// uriAuthorityRe captures the authority of scheme://authority...
+var uriAuthorityRe = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9+.-]*://([^/?#]*)`)
+
+// splitDomain splits a bare host with an optional port (no scheme, path,
+// query, fragment or user information); ok is false for anything else.
+func splitDomain(domain string) (host, port string, ok bool) {
+	m := domainRe.FindStringSubmatch(domain)
+	if m == nil {
+		return "", "", false
+	}
+	if m[2] != "" {
+		if n, err := strconv.Atoi(m[2]); err != nil || n > 65535 {
+			return "", "", false
+		}
+	}
+	return m[1], m[2], true
+}
+
+// uriHost returns the host and port of an absolute URI with an authority;
+// ok is false when it has none or carries user information.
+func uriHost(uri string) (host, port string, ok bool) {
+	m := uriAuthorityRe.FindStringSubmatch(uri)
+	if m == nil || strings.Contains(m[1], "@") {
+		return "", "", false
+	}
+	return splitDomain(m[1])
+}
+
 func validateSiwq(f SiwqFields) error {
-	if f.Domain == "" || strings.IndexFunc(f.Domain, func(r rune) bool { return r == '/' || isJSSpace(r) }) >= 0 {
-		return siwqCheck(false, "domain must be a host (and optional port) without spaces or slashes")
+	if _, _, ok := splitDomain(f.Domain); !ok {
+		return siwqCheck(false, "domain must be a bare host with an optional port (no scheme, path or user information)")
 	}
 	if f.Scheme != "" && !isURIScheme(f.Scheme) {
 		return siwqCheck(false, "invalid scheme")
@@ -421,7 +453,7 @@ type VerifySiwqOptions struct {
 	Domain string
 	// Nonce is the nonce the server issued for this sign-in.
 	Nonce string
-	// ChainID is checked when set.
+	// ChainID is the chain id the server expects, e.g. qorechain-vladi. Required.
 	ChainID string
 	// PqPublicKey is the account's registered ML-DSA-87 public key. Required unless RequirePq is false.
 	PqPublicKey []byte
@@ -432,9 +464,9 @@ type VerifySiwqOptions struct {
 	// ClockSkew is the allowed skew for issuedAt and notBefore. Zero means
 	// the default of 60 seconds; a negative value allows none.
 	ClockSkew time.Duration
-	// MaxAge is how long after issuedAt a message without expirationTime is
-	// accepted. Zero means the default of 10 minutes (SiwqDefaultMaxAge); a
-	// negative value is an error. Not used when the message has expirationTime.
+	// MaxAge is how long after issuedAt a message is accepted, with or without
+	// expirationTime (an earlier expirationTime still applies). Zero means the
+	// default of 10 minutes (SiwqDefaultMaxAge); a negative value is an error.
 	MaxAge time.Duration
 }
 
@@ -449,9 +481,17 @@ func parseISO(s string) (int64, error) {
 	return ms, nil
 }
 
-// VerifySiwq verifies a sign-in and returns its parsed fields. A message
-// without expirationTime is refused once it is older than opts.MaxAge.
+// VerifySiwq verifies a sign-in and returns its parsed fields.
+//
+// Besides the signatures it checks: the domain equals opts.Domain; the URI's
+// host equals the domain's host (and its port, when the domain has one); the
+// chain id equals opts.ChainID, which is required; the nonce equals
+// opts.Nonce; and the message is at most opts.MaxAge old (counted from
+// issuedAt), even when its expirationTime is later.
 func VerifySiwq(opts VerifySiwqOptions) (SiwqFields, error) {
+	if opts.ChainID == "" {
+		return SiwqFields{}, errorf(CodeInvalidArgument, "ChainID is required: pass the chain id the server expects")
+	}
 	fields, err := ParseSiwqMessage(opts.Message)
 	if err != nil {
 		return SiwqFields{}, err
@@ -465,10 +505,15 @@ func VerifySiwq(opts VerifySiwqOptions) (SiwqFields, error) {
 	if fields.Domain != opts.Domain {
 		return SiwqFields{}, errorf(CodeSiwqDomainMismatch, "message is for %s, expected %s", fields.Domain, opts.Domain)
 	}
+	domainHost, domainPort, _ := splitDomain(fields.Domain)
+	uHost, uPort, ok := uriHost(fields.URI)
+	if !ok || !strings.EqualFold(uHost, domainHost) || (domainPort != "" && uPort != domainPort) {
+		return SiwqFields{}, errorf(CodeSiwqDomainMismatch, "the URI %s is not on %s", fields.URI, fields.Domain)
+	}
 	if fields.Nonce != opts.Nonce {
 		return SiwqFields{}, errorf(CodeSiwqNonceMismatch, "nonce does not match")
 	}
-	if opts.ChainID != "" && fields.ChainID != opts.ChainID {
+	if fields.ChainID != opts.ChainID {
 		return SiwqFields{}, errorf(CodeSiwqChainMismatch, "message is for %s, expected %s", fields.ChainID, opts.ChainID)
 	}
 	now := opts.Now
@@ -508,8 +553,8 @@ func VerifySiwq(opts VerifySiwqOptions) (SiwqFields, error) {
 	if issued > nowMs+skewMs {
 		return SiwqFields{}, errorf(CodeSiwqNotYetValid, "issuedAt is in the future")
 	}
-	if fields.ExpirationTime == "" && nowMs-issued > maxAge.Milliseconds() {
-		return SiwqFields{}, errorf(CodeSiwqExpired, "the sign-in message has no expirationTime and is older than the maximum age")
+	if nowMs-issued > maxAge.Milliseconds() {
+		return SiwqFields{}, errorf(CodeSiwqExpired, "the sign-in message is older than the maximum age")
 	}
 
 	sig := opts.Signature

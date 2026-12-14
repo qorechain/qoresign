@@ -6,9 +6,26 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 Proposed as 0.2.1.
 
+### Changed (breaking)
+
+- Sign In With QoreChain: the expected chain id is required by every verifier (TypeScript `chainId` in `verifySiwq` / `verifySiwqWithChain`, Go `VerifySiwqOptions.ChainID`, Rust `VerifySiwqArgs::chain_id`, now a `&str` and a parameter of `VerifySiwqArgs::new` before `pq_public_key`, and the Python, Swift and Kotlin `verify_siwq` / `verifySiwq`, where `chain_id` / `chainId` is now a required parameter placed after `nonce`). A missing or empty value fails with `INVALID_ARGUMENT`.
+- Sign In With QoreChain: the maximum age (default 10 minutes, counted from `Issued At`) applies to every message, also when its `Expiration Time` is later. An earlier `Expiration Time` still applies. Servers that issue messages valid for longer must pass a larger maximum age.
+- Sign In With QoreChain: the domain must be a bare host (DNS name, IPv4 or bracketed IPv6) with an optional port, when creating, parsing, signing and verifying; a scheme, path, query, fragment or user information is refused with `SIWQ_MALFORMED`. Verifiers also refuse, with `SIWQ_DOMAIN_MISMATCH`, a message whose URI has no host, carries user information, or whose host (and port, when the domain has one) differs from the domain.
+- TypeScript `inspectTransaction` reports the tier `pqc` only when both the classical signature and the ML-DSA-87 layer verify. A transaction that carries the layer but whose signatures could not be checked or did not verify gets the new tier `pqc-layer-present`.
+- TypeScript `submitWithSignBytesFallback` and Go `SubmitWithSignBytesFallback` retry a transaction refused for its sign-bytes version only from v1 to v2. A transaction signed over v2 is not signed again over v1 unless the caller sets the new `allowV1Fallback` / `SubmitArgs.AllowV1Fallback` option.
+
 ### Fixed
 
+- Sign-bytes version resolution (TypeScript `resolveSignBytesVersion`, Go `ResolveSignBytesVersion`) no longer answers v1 because the protocol feature list does not list the `pqc-sign-bytes-v2` switch or lists it as off. In both cases it asks the applied upgrade plans, as the QoreChain SDK does: v2 once one of the plans that moved the network to v2 is applied. A switch listed as off gives v1 only while none of them is applied.
+- TypeScript `inspectTransaction` refuses, with the new error code `TX_HASH_MISMATCH`, transaction bytes whose SHA-256 is not the requested hash, before decoding them.
+- TypeScript `simulateTx` and Go `SimulateTx` refuse a success answer without an integer `gas_info.gas_used` or without a `result` object (`NETWORK_UNAVAILABLE`), instead of reporting zero gas and no balance changes.
+- TypeScript `broadcastTx` and Go `BroadcastTx` refuse a `tx_response` without an integer `code` or without a 64-character hex `txhash` equal to the SHA-256 of the broadcast bytes (`NETWORK_UNAVAILABLE`), instead of reporting success with an empty hash.
+
 - ML-DSA-87 verification (Rust `pq_verify`, Go `PqVerify`, TypeScript `pqVerify`, and the Python, Swift and Kotlin bindings over the Rust core) returns false for a public key whose `t1` part is all zero, the same key the network refuses and `buildRegisterPqKeyMessage` already refused. Every verifier built on it follows: proof of possession, the transaction layer, signed messages and Sign In With QoreChain. The check and the exact 2592-byte length check sit in one predicate (`is_degenerate_pq_public_key` / `IsDegeneratePqPublicKey` / `isDegeneratePqPublicKey`) shared by verifiers and builders.
+
+### Added
+
+- The canonical ML-DSA-87 key does not depend on the BIP-39 passphrase; a passphrase changes only the classical key and its address. This is now documented on `deriveClassicalKey` / `deriveCanonicalPqKey` in every implementation and in `docs/guides/key-derivation.md`, and a passphrase passed to classical derivation is reported: TypeScript logs `PASSPHRASE_WARNING` with `console.warn` and Go logs `PassphraseWarning` with `log/slog` (once per process), Python emits a `UserWarning`, and Rust `passphrase_warning` (Swift and Kotlin `passphraseWarning`) returns the text to show. Derivation is unchanged.
 
 ## [0.2.0] - 2026-11-10
 

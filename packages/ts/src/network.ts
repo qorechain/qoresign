@@ -5,7 +5,8 @@
 // signs and verifies offline.
 
 import { signBytesVersionForApplied, SIGN_BYTES_V2_UPGRADES } from "@qorechain/pqc";
-import { fromBase64, toBase64 } from "./bytes.js";
+import { sha256 } from "@noble/hashes/sha2.js";
+import { fromBase64, toBase64, toHex } from "./bytes.js";
 import { QoreSignError } from "./errors.js";
 import type { SignBytesVersion } from "./sign.js";
 import { verifyMessage, type MessageSignature } from "./message.js";
@@ -138,26 +139,37 @@ export async function fetchProtocolFeature(
   return { listed, enabled };
 }
 
+/** Applied heights of every upgrade plan that moved a network to v2 sign-bytes (the list comes from `@qorechain/pqc`). */
+async function appliedSignBytesPlans(opts: RestOptions): Promise<Record<string, bigint>> {
+  const applied: Record<string, bigint> = {};
+  for (const name of SIGN_BYTES_V2_UPGRADES) applied[name] = await fetchAppliedPlanHeight({ ...opts, name });
+  return applied;
+}
+
 /**
  * The hybrid sign-bytes version the network verifies now.
  *
- * Reads the protocol feature switches first; they are authoritative when they
- * can be read: v2 when {@link SIGN_BYTES_V2_FEATURE} is listed and enabled, v1
- * otherwise (disabled or not listed). Only when that query fails (no answer, a
- * node that does not serve the route, an unreadable answer) does it fall back
- * to the applied upgrade plans: v2 once v3.1.98 or v3.2.0 is applied; before that v1 on the
- * networks that predate v2 (`qorechain-vladi`, `qorechain-diana`) and v2 on
- * any other chain.
+ * Reads the protocol feature switches first:
+ * - {@link SIGN_BYTES_V2_FEATURE} listed and enabled: v2;
+ * - listed and disabled: v1, unless an upgrade plan that moved the network to
+ *   v2 reads as applied (height above 0), then v2. A disabled switch alone
+ *   never moves a network that has applied v2 back to v1;
+ * - not listed, or the query fails (no answer, a node that does not serve the
+ *   route, an unreadable answer): the applied upgrade plans decide, as the
+ *   QoreChain SDK does. v2 once one of them is applied (the plan names come
+ *   from `@qorechain/pqc`); before that v1 on the networks that predate v2
+ *   (`qorechain-vladi`, `qorechain-diana`) and v2 on any other chain.
  */
 export async function resolveSignBytesVersion(opts: RestOptions & { chainId: string }): Promise<SignBytesVersion> {
+  let feature: { listed: boolean; enabled: boolean } | undefined;
   try {
-    const feature = await fetchProtocolFeature({ ...opts, name: SIGN_BYTES_V2_FEATURE });
-    return feature.enabled ? "v2" : "v1";
+    feature = await fetchProtocolFeature({ ...opts, name: SIGN_BYTES_V2_FEATURE });
   } catch (err) {
     if (!(err instanceof QoreSignError) || err.code !== "NETWORK_UNAVAILABLE") throw err;
   }
-  const applied: Record<string, bigint> = {};
-  for (const name of SIGN_BYTES_V2_UPGRADES) applied[name] = await fetchAppliedPlanHeight({ ...opts, name });
+  if (feature?.listed && feature.enabled) return "v2";
+  const applied = await appliedSignBytesPlans(opts);
+  if (feature?.listed) return Object.values(applied).some((h) => h > 0n) ? "v2" : "v1";
   return signBytesVersionForApplied(opts.chainId, applied);
 }
 
@@ -267,6 +279,20 @@ export async function hasExactSimulation(opts: RestOptions): Promise<boolean> {
   return (await fetchAppliedPlanHeight({ ...opts, name: "v3.2.5" })) > 0n;
 }
 
+function isObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+/** A non-negative integer as a JSON number or a decimal string; undefined otherwise. */
+function readUint(v: unknown): bigint | undefined {
+  if (typeof v === "number") return Number.isSafeInteger(v) && v >= 0 ? BigInt(v) : undefined;
+  if (typeof v === "string" && /^\d{1,20}$/.test(v)) {
+    const n = BigInt(v);
+    return n <= 0xffffffffffffffffn ? n : undefined;
+  }
+  return undefined;
+}
+
 function parseRefusal(body: Record<string, unknown>): ChainRefusal {
   const log = typeof body.message === "string" ? body.message : JSON.stringify(body);
   const m = /codespace[:= ]+(\w+)\s+code[:= ]+(\d+)/i.exec(log);
@@ -326,9 +352,13 @@ export async function simulateTx(opts: RestOptions & { txBytes: Uint8Array; exac
     const refusal = parseRefusal(body);
     throw new QoreSignError("SIMULATION_FAILED", `simulation refused: ${refusal.log}`, { ...refusal });
   }
-  const gasInfo = (body.gas_info ?? {}) as Record<string, unknown>;
-  const gasUsed = BigInt(String(gasInfo.gas_used ?? "0"));
-  const result = (body.result ?? {}) as Record<string, unknown>;
+  const gasInfo = isObject(body.gas_info) ? body.gas_info : undefined;
+  const gasUsed = readUint(gasInfo?.gas_used);
+  if (gasUsed === undefined) {
+    throw new QoreSignError("NETWORK_UNAVAILABLE", "the simulation answer has no valid gas_info.gas_used");
+  }
+  if (!isObject(body.result)) throw new QoreSignError("NETWORK_UNAVAILABLE", "the simulation answer has no result");
+  const result = body.result;
   const events = (Array.isArray(result.events) ? result.events : []) as SimulationResult["events"];
   const exact = opts.exactSimulation ?? (await hasExactSimulation(opts));
   return { gasUsed, suggestedGasLimit: suggestGasLimit(gasUsed, exact), balanceDeltas: balanceDeltas(events), events };
@@ -361,11 +391,22 @@ export async function broadcastTx(opts: RestOptions & { txBytes: Uint8Array }): 
     const refusal = parseRefusal(body);
     return { txhash: "", code: refusal.code || 1, codespace: refusal.codespace, log: refusal.log };
   }
+  const code = readUint(tr.code);
+  if (code === undefined || code > 0xffffffffn) {
+    throw new QoreSignError("NETWORK_UNAVAILABLE", "the broadcast answer has no valid result code");
+  }
+  const txhash = typeof tr.txhash === "string" ? tr.txhash.toUpperCase() : "";
+  if (!/^[0-9A-F]{64}$/.test(txhash)) {
+    throw new QoreSignError("NETWORK_UNAVAILABLE", "the broadcast answer has no valid transaction hash");
+  }
+  if (txhash !== toHex(sha256(opts.txBytes)).toUpperCase()) {
+    throw new QoreSignError("NETWORK_UNAVAILABLE", "the broadcast answer is for another transaction");
+  }
   return {
-    txhash: String(tr.txhash ?? ""),
-    code: Number(tr.code ?? 0),
-    codespace: String(tr.codespace ?? ""),
-    log: String(tr.raw_log ?? ""),
+    txhash,
+    code: Number(code),
+    codespace: typeof tr.codespace === "string" ? tr.codespace : "",
+    log: typeof tr.raw_log === "string" ? tr.raw_log : "",
   };
 }
 
@@ -375,22 +416,28 @@ export function isSignBytesRefusal(r: { code: number; codespace: string }): bool
 }
 
 /**
- * Broadcast a hybrid transaction, retrying once with the other sign-bytes
- * version when the network refuses the one used. `sign` is called with the
+ * Broadcast a hybrid transaction, retrying once with v2 sign-bytes when the
+ * network refuses a transaction signed over v1. `sign` is called with the
  * version to use and returns the encoded transaction (the sequence is
  * unchanged: a refusal at the mempool check does not consume it).
+ *
+ * A transaction signed over v2 is never signed again over v1 automatically:
+ * v1 sign-bytes are not bound to a chain id. Set `allowV1Fallback` to allow
+ * that one retry (only for a network you know still verifies v1).
  */
 export async function submitWithSignBytesFallback(
   opts: RestOptions & {
     chainId: string;
     sign: (version: SignBytesVersion) => Uint8Array | Promise<Uint8Array>;
     signBytesVersion?: SignBytesVersion;
+    /** Allow the retry from v2 to v1 after a sign-bytes refusal. Default false. */
+    allowV1Fallback?: boolean;
   },
 ): Promise<BroadcastResult & { signBytesVersion: SignBytesVersion }> {
   const first = opts.signBytesVersion ?? (await resolveSignBytesVersion(opts));
   let version = first;
   let res = await broadcastTx({ ...opts, txBytes: await opts.sign(version) });
-  if (res.code !== 0 && isSignBytesRefusal(res)) {
+  if (res.code !== 0 && isSignBytesRefusal(res) && (first === "v1" || opts.allowV1Fallback === true)) {
     version = first === "v1" ? "v2" : "v1";
     res = await broadcastTx({ ...opts, txBytes: await opts.sign(version) });
   }
