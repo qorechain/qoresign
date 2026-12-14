@@ -2,9 +2,7 @@
 
 All notable changes are listed here. Versions follow [Semantic Versioning](https://semver.org); before 1.0, a minor version may contain breaking changes, which are always called out.
 
-## [Unreleased]
-
-Proposed as 0.2.1.
+## [0.3.0] - unreleased
 
 ### Changed (breaking)
 
