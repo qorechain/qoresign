@@ -1,6 +1,6 @@
 {
   "name": "@qorechain/qoresign",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Hybrid secp256k1 + ML-DSA-87 (FIPS 204) signing, verification and Sign In With QoreChain for wallets and backends on QoreChain.",
   "license": "Apache-2.0",
   "author": "QoreChain Association",
@@ -69,7 +69,7 @@
   "dependencies": {
     "@noble/curves": "2.4.0",
     "@noble/hashes": "2.4.0",
-    "@qorechain/pqc": "0.2.3",
+    "@qorechain/pqc": "0.2.5",
     "@scure/base": "2.4.0",
     "@scure/bip32": "2.4.0",
     "@scure/bip39": "2.4.0"

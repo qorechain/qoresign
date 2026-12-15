@@ -2,6 +2,12 @@
 
 All notable changes are listed here. Versions follow [Semantic Versioning](https://semver.org); before 1.0, a minor version may contain breaking changes, which are always called out.
 
+## [0.3.1] - unreleased
+
+### Changed
+
+- Updated the post-quantum library to qorechain-pqc 0.2.5 (ML-DSA dependency update, degenerate public keys refused).
+
 ## [0.3.0] - unreleased
 
 ### Changed (breaking)

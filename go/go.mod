@@ -6,7 +6,7 @@ require (
 	github.com/cosmos/btcutil v1.0.5
 	github.com/cosmos/go-bip39 v1.0.0
 	github.com/decred/dcrd/dcrec/secp256k1/v4 v4.4.1
-	github.com/qorechain/qorechain-pqc/go v0.2.3
+	github.com/qorechain/qorechain-pqc/go v0.2.5
 	golang.org/x/crypto v0.54.0
 )
 

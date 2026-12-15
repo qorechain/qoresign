@@ -26,9 +26,9 @@ messages and SIWQ. Fetching account numbers and broadcasting stay in your app.
 
 ```kotlin
 // JVM
-implementation("io.github.qorechain:qoresign:0.3.0")
+implementation("io.github.qorechain:qoresign:0.3.1")
 // Android
-implementation("io.github.qorechain:qoresign-android:0.3.0")
+implementation("io.github.qorechain:qoresign-android:0.3.1")
 ```
 
 The Android AAR ships R8 keep rules for JNA and the bindings.
