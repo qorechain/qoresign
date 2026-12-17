@@ -399,12 +399,11 @@ dependencies = [
 
 [[package]]
 name = "fips204"
-version = "0.4.6"
+version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c9fb5a367b9846933e271a3c2a992930743f82ae5e8cb7faa780715a80fa0b15"
+checksum = "2b675bfcea7ac5503b568793bca3738d270e360390be5627b3798e1b31ce17a9"
 dependencies = [
  "rand_core",
- "sha2",
  "sha3",
  "zeroize",
 ]
@@ -632,9 +631,9 @@ dependencies = [
 
 [[package]]
 name = "qorechain-pqc"
-version = "0.2.3"
+version = "0.2.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "68050f9415830bec38af508f0f6c6ee5901c93fcc25501fa6263a4bd8c189696"
+checksum = "da53e4e03e834983056eeb3039b45f7e2a1d365672358d9f0f8d69641a95f729"
 dependencies = [
  "fips203",
  "fips204",
@@ -643,7 +642,7 @@ dependencies = [
 
 [[package]]
 name = "qorechain-qoresign"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "base64",
  "bech32",
@@ -663,7 +662,7 @@ dependencies = [
 
 [[package]]
 name = "qoresign-ffi"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "hex",
  "qorechain-qoresign",
@@ -852,12 +851,13 @@ dependencies = [
 
 [[package]]
 name = "sha3"
-version = "0.10.8"
+version = "0.10.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "75872d278a8f37ef87fa0ddbda7802605cb18344497949862c0d4dcb291eba60"
+checksum = "77fd7028345d415a4034cf8777cd4f8ab1851274233b45f84e3d955502d93874"
 dependencies = [
  "digest",
  "keccak",
+ "zeroize",
 ]
 
 [[package]]
