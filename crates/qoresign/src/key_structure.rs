@@ -74,7 +74,7 @@ pub fn has_weak_key_structure(algorithm_id: u32, public_key: &[u8]) -> bool {
 
 fn unpack_t1(b: &[u8]) -> [u16; POLY_COEFFS] {
     let mut c = [0u16; POLY_COEFFS];
-    for (i, g) in b.chunks_exact(5).enumerate() {
+    for (i, g) in b.as_chunks::<5>().0.iter().enumerate() {
         let (b0, b1, b2, b3, b4) = (
             u16::from(g[0]),
             u16::from(g[1]),
@@ -94,18 +94,22 @@ fn unpack_t1(b: &[u8]) -> [u16; POLY_COEFFS] {
 /// (version 1) or in `[64, 447]` / `[576, 959]` (version 2). The version 2
 /// band lies inside the version 1 range, so it decides both.
 fn weak_t1(t1: &[u8], k: usize) -> bool {
-    t1.chunks_exact(T1_POLY_BYTES).take(k).any(|poly| {
-        unpack_t1(poly)
-            .iter()
-            .filter(|&&v| (64..=447).contains(&v) || (576..=959).contains(&v))
-            .count()
-            < MIN_COEFFS
-    })
+    t1.as_chunks::<T1_POLY_BYTES>()
+        .0
+        .iter()
+        .take(k)
+        .any(|poly| {
+            unpack_t1(poly)
+                .iter()
+                .filter(|&&v| (64..=447).contains(&v) || (576..=959).contains(&v))
+                .count()
+                < MIN_COEFFS
+        })
 }
 
 fn unpack_t_hat(b: &[u8]) -> [u32; POLY_COEFFS] {
     let mut c = [0u32; POLY_COEFFS];
-    for (i, g) in b.chunks_exact(3).enumerate() {
+    for (i, g) in b.as_chunks::<3>().0.iter().enumerate() {
         c[2 * i] = u32::from(g[0]) | (u32::from(g[1]) & 0x0f) << 8;
         c[2 * i + 1] = u32::from(g[1]) >> 4 | u32::from(g[2]) << 4;
     }
@@ -156,7 +160,7 @@ fn inv_ntt(f: &mut [u32; POLY_COEFFS], zetas: &[u32; 128]) {
 /// has fewer than 64 coefficients with |centred value| > 208.
 fn weak_t_hat(t_hat: &[u8]) -> bool {
     let z = zetas();
-    t_hat.chunks_exact(T_HAT_POLY_BYTES).any(|poly| {
+    t_hat.as_chunks::<T_HAT_POLY_BYTES>().0.iter().any(|poly| {
         let c = unpack_t_hat(poly);
         if c.iter().filter(|&&v| (208..=3120).contains(&v)).count() < MIN_COEFFS {
             return true;
@@ -198,7 +202,7 @@ pub fn key_structure_probe_signature(public_key: &[u8], message: &[u8]) -> Vec<u
     let mut sig = vec![0u8; ML_DSA_87_SIGNATURE_LENGTH];
     shake256(&[&mu, &[0u8; 1024]], &mut sig[..64]);
     // z = 0 packs as gamma1 = 2^19 in 20 bits, two coefficients per 5 bytes.
-    for g in sig[64..64 + 7 * 640].chunks_exact_mut(5) {
+    for g in sig[64..64 + 7 * 640].as_chunks_mut::<5>().0 {
         g.copy_from_slice(&[0x00, 0x00, 0x08, 0x00, 0x80]);
     }
     // h = 0: the last 83 bytes stay zero.
