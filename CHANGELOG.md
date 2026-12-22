@@ -22,7 +22,7 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 - Updated the post-quantum library to qorechain-pqc 0.2.5 (ML-DSA dependency update, degenerate public keys refused).
 
-## [0.3.0] - unreleased
+## [0.3.0] - 2026-12-15
 
 ### Changed (breaking)
 
@@ -45,7 +45,7 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 - The canonical ML-DSA-87 key does not depend on the BIP-39 passphrase; a passphrase changes only the classical key and its address. This is now documented on `deriveClassicalKey` / `deriveCanonicalPqKey` in every implementation and in `docs/guides/key-derivation.md`, and a passphrase passed to classical derivation is reported: TypeScript logs `PASSPHRASE_WARNING` with `console.warn` and Go logs `PassphraseWarning` with `log/slog` (once per process), Python emits a `UserWarning`, and Rust `passphrase_warning` (Swift and Kotlin `passphraseWarning`) returns the text to show. Derivation is unchanged.
 
-## [0.2.0] - 2026-11-10
+## [0.2.0] - 2026-11-11
 
 Security details will be published separately.
 
