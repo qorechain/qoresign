@@ -2,6 +2,20 @@
 
 All notable changes are listed here. Versions follow [Semantic Versioning](https://semver.org); before 1.0, a minor version may contain breaking changes, which are always called out.
 
+## [0.3.2] - 2026-12-22
+
+### Behaviour changes
+
+- The ML-DSA-87 key check shared by every verifier and by the registration builder (`is_degenerate_pq_public_key` / `IsDegeneratePqPublicKey` / `isDegeneratePqPublicKey`, and so the Python, Swift and Kotlin bindings) now applies the network's key structure rule, version 2, instead of refusing only an all-zero `t1`: every `t1` polynomial needs at least 64 of its 256 coefficients in `[64, 447]` or `[576, 959]`, and the key structure probe must not verify. Verification returns false for such a key and `buildRegisterPqKeyMessage` refuses it with `INVALID_ARGUMENT` and the text "the key's public vector is not the shape an honest key generation produces". An honest key generation never produces such a key (probability below 1e-62), so key generation is unchanged.
+
+### Added
+
+- `hasWeakKeyStructure` (TypeScript), `HasWeakKeyStructure` (Go) and `has_weak_key_structure` (Rust): the key structure rule, version 2, for ML-DSA-87, ML-DSA-65 and ML-KEM-1024 public keys by algorithm id, with `ALGORITHM_ML_KEM_1024` (2), `ALGORITHM_ML_DSA_65` (3), `KEY_STRUCTURE_PROBE_MESSAGE` and `WEAK_KEY_STRUCTURE_MESSAGE`. Shared vectors with the network's verdicts in `vectors/key-structure-v2.json`, checked by every test suite.
+
+### Changed
+
+- Updated the post-quantum library to qorechain-pqc 0.2.6. Rust pins qorechain-pqc =0.2.6, TypeScript pins @qorechain/pqc 0.2.6 and Go requires qorechain-pqc/go v0.2.6. The key structure probe is checked with the FIPS 204 verifier itself, so Rust now depends on fips204 =0.5.1, TypeScript on @noble/post-quantum 0.7.1 and Go on circl directly.
+
 ## [0.3.1] - 2026-12-17
 
 ### Changed

@@ -348,7 +348,7 @@ describe("key registration", () => {
         pqKey: { publicKey: degenerate, secretKey: pqKey.secretKey },
         classicalPublicKey: classical.publicKey,
       }),
-    ).toThrow(/forgeable/);
+    ).toThrow(/not the shape an honest key generation produces/);
   });
 });
 

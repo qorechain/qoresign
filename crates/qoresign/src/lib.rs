@@ -43,6 +43,7 @@
 #![warn(missing_debug_implementations)]
 
 pub mod errors;
+pub mod key_structure;
 pub mod keys;
 pub mod lanes;
 pub mod message;
@@ -53,6 +54,11 @@ pub mod siwq;
 pub mod verify;
 
 pub use errors::{Error, Result};
+pub use key_structure::{
+    has_weak_key_structure, key_structure_probe_signature, key_structure_probe_verifies,
+    ALGORITHM_ML_DSA_65, ALGORITHM_ML_KEM_1024, KEY_STRUCTURE_PROBE_MESSAGE,
+    WEAK_KEY_STRUCTURE_MESSAGE,
+};
 pub use keys::{
     address_from_bytes, address_from_public_key, classical_key_from_private,
     classical_key_type_for, default_classical_path, default_hd_path, derive_canonical_pq_key,

@@ -20,9 +20,12 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
-private val vectors: JsonObject = Json.parseToJsonElement(
-    File(System.getProperty("qoresign.vectors") ?: "../vectors/qoresign-v1.json").readText(),
-).jsonObject
+private val vectorsFile = File(System.getProperty("qoresign.vectors") ?: "../vectors/qoresign-v1.json")
+
+private val vectors: JsonObject = Json.parseToJsonElement(vectorsFile.readText()).jsonObject
+
+private val keyStructureVectors: JsonObject =
+    Json.parseToJsonElement(vectorsFile.resolveSibling("key-structure-v2.json").readText()).jsonObject
 
 private fun JsonElement.str(key: String): String = jsonObject.getValue(key).jsonPrimitive.content
 
@@ -177,6 +180,30 @@ class VectorTest {
         assertTrue(isDegeneratePqPublicKey(degenerate))
         val eth = deriveClassicalKey(mnemonic, ClassicalKeyType.ETH_SECP256K1)
         assertEquals("ADDRESS_MISMATCH", errorCode { buildRegisterPqKeyMessage(chainId, address, pq, eth.publicKey) })
+    }
+
+    @Test
+    fun keyStructureV2() {
+        val cases = keyStructureVectors.getValue("vectors").jsonArray
+            .filter { it.jsonObject.getValue("AlgorithmID").jsonPrimitive.int == QoreSignConstants.ALGORITHM_ML_DSA_87.toInt() }
+        assertTrue(cases.size >= 20)
+        var refused = 0
+        for (c in cases) {
+            val pk = c.str("PublicKey").unhex()
+            val weak = c.jsonObject.getValue("WeakV2").jsonPrimitive.content.toBooleanStrict()
+            // The predicate every ML-DSA-87 verifier and builder calls.
+            assertEquals(weak, isDegeneratePqPublicKey(pk), c.str("Name"))
+            if (weak) {
+                val key = PqKeyPair(pq.algorithmId, pk, pq.secretKey)
+                assertEquals(
+                    "INVALID_ARGUMENT",
+                    errorCode { buildRegisterPqKeyMessage(chainId, address, key, classical.publicKey) },
+                    c.str("Name"),
+                )
+                refused++
+            }
+        }
+        assertTrue(refused >= 10)
     }
 
     @Test

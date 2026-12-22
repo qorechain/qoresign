@@ -7,13 +7,13 @@ import XCTest
 
 @testable import QoreSign
 
-private func loadVectors() throws -> [String: Any] {
+private func loadVectors(_ name: String = "qoresign-v1.json") throws -> [String: Any] {
     let root = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent() // QoreSignTests
         .deletingLastPathComponent() // Tests
         .deletingLastPathComponent() // swift
         .deletingLastPathComponent() // repository root
-    let data = try Data(contentsOf: root.appendingPathComponent("vectors/qoresign-v1.json"))
+    let data = try Data(contentsOf: root.appendingPathComponent("vectors/" + name))
     return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
 }
 
@@ -201,6 +201,29 @@ final class VectorTests: XCTestCase {
         XCTAssertEqual(errorCode {
             _ = try buildRegisterPqKeyMessage(chainId: self.chainId, account: self.address, pqKey: self.pq, classicalPublicKey: eth.publicKey)
         }, "ADDRESS_MISMATCH")
+    }
+
+    func testKeyStructureV2() throws {
+        let file = try loadVectors("key-structure-v2.json")
+        let cases = try XCTUnwrap(file["vectors"] as? [[String: Any]])
+            .filter { ($0["AlgorithmID"] as? Int) == Int(QoreSignConstants.algorithmMlDsa87) }
+        XCTAssertGreaterThanOrEqual(cases.count, 20)
+        var refused = 0
+        for c in cases {
+            let name = c["Name"] as! String
+            let pk = unhex(c["PublicKey"] as! String)
+            let weak = c["WeakV2"] as! Bool
+            // The predicate every ML-DSA-87 verifier and builder calls.
+            XCTAssertEqual(isDegeneratePqPublicKey(publicKey: pk), weak, name)
+            if weak {
+                let key = PqKeyPair(algorithmId: pq.algorithmId, publicKey: pk, secretKey: pq.secretKey)
+                XCTAssertEqual(errorCode {
+                    _ = try buildRegisterPqKeyMessage(chainId: self.chainId, account: self.address, pqKey: key, classicalPublicKey: self.classical.publicKey)
+                }, "INVALID_ARGUMENT", name)
+                refused += 1
+            }
+        }
+        XCTAssertGreaterThanOrEqual(refused, 10)
     }
 
     func testSiwq() throws {

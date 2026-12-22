@@ -476,7 +476,7 @@ func TestKeyRegistration(t *testing.T) {
 			ClassicalPublicKey: testClassical.PublicKey,
 		})
 		wantCode(t, err, qoresign.CodeInvalidArgument)
-		if !strings.Contains(err.Error(), "forgeable") {
+		if !strings.Contains(err.Error(), qoresign.WeakKeyStructureMessage) {
 			t.Fatalf("message: %v", err)
 		}
 		_, err = qoresign.BuildRegisterPqKeyMessage(qoresign.RegisterPqKeyArgs{

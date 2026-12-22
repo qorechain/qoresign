@@ -2,6 +2,7 @@
 #
 # Checks the Python package against vectors/qoresign-v1.json.
 
+import hashlib
 import json
 import re
 import warnings
@@ -14,6 +15,7 @@ import qoresign as qs
 
 PYTHON_DIR = Path(__file__).resolve().parents[1]
 VECTORS = PYTHON_DIR.parent / "vectors" / "qoresign-v1.json"
+KEY_STRUCTURE_VECTORS = PYTHON_DIR.parent / "vectors" / "key-structure-v2.json"
 
 
 def iso_ms(value):
@@ -233,6 +235,35 @@ def test_registration(v, ctx):
     assert (
         error_code(qs.build_register_pq_key_message, chain_id, address, pq, eth.public_key) == "ADDRESS_MISMATCH"
     )
+
+
+def key_structure_probe_signature(public_key, message):
+    """c~ = SHAKE256(mu || 1024 zero bytes), z = 0, h = 0 (pure ML-DSA-87, empty context)."""
+
+    def shake(*parts):
+        return hashlib.shake_256(b"".join(parts)).digest(64)
+
+    mu = shake(shake(public_key), b"\x00\x00", message)
+    return shake(mu, bytes(1024)) + bytes([0, 0, 0x08, 0, 0x80]) * (7 * 128) + bytes(83)
+
+
+def test_key_structure_v2(ctx):
+    data = json.loads(KEY_STRUCTURE_VECTORS.read_text(encoding="utf-8"))
+    probe_message = data["probeMessage"].encode("utf-8")
+    cases = [c for c in data["vectors"] if c["AlgorithmID"] == qs.ALGORITHM_ML_DSA_87]
+    assert len(cases) >= 20
+    for c in cases:
+        pk = bytes.fromhex(c["PublicKey"])
+        # The predicate every ML-DSA-87 verifier and builder calls.
+        assert qs.is_degenerate_pq_public_key(pk) == c["WeakV2"], c["Name"]
+        probe = key_structure_probe_signature(pk, probe_message)
+        assert len(probe) == qs.ML_DSA_87_SIGNATURE_LENGTH
+        assert hashlib.sha256(probe).hexdigest() == c["ProbeSignatureSha256"], c["Name"]
+        if c["WeakV2"]:
+            # A key refused here is refused by every verifier, whatever the signature.
+            pop = qs.proof_of_possession_message(ctx["chain_id"], ctx["address"], pk)
+            proof = key_structure_probe_signature(pk, pop)
+            assert not qs.verify_proof_of_possession(ctx["chain_id"], ctx["address"], pk, proof), c["Name"]
 
 
 def test_siwq(v, ctx):

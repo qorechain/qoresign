@@ -4,6 +4,7 @@
 // of possession.
 
 use crate::errors::{Error, Result};
+use crate::key_structure::{has_weak_key_structure, WEAK_KEY_STRUCTURE_MESSAGE};
 use crate::keys::{
     classical_key_type_for, parse_address, PqKeyPair, ALGORITHM_ML_DSA_87,
     ML_DSA_87_PUBLIC_KEY_LENGTH,
@@ -64,13 +65,16 @@ pub fn verify_proof_of_possession(
     Ok(pq_verify(public_key, &msg, proof))
 }
 
-/// A public key whose t1 part is all zero can be forged and is refused by the network.
+/// An ML-DSA-87 public key the network refuses: one that fails the key
+/// structure rule (see [`has_weak_key_structure`]), which includes a key whose
+/// t1 part is all zero.
 ///
 /// This is the one key-acceptance predicate: [`pq_verify`] (and so every
 /// verifier built on it: proof of possession, signed messages, transactions,
 /// Sign In With QoreChain) and the registration builder all call it.
 pub fn is_degenerate_pq_public_key(public_key: &[u8]) -> bool {
-    public_key.len() == ML_DSA_87_PUBLIC_KEY_LENGTH && public_key[32..].iter().all(|&b| b == 0)
+    public_key.len() == ML_DSA_87_PUBLIC_KEY_LENGTH
+        && has_weak_key_structure(ALGORITHM_ML_DSA_87, public_key)
 }
 
 /// Build `MsgRegisterPQCKeyV2` for `account`, with the proof of possession and
@@ -90,9 +94,7 @@ pub fn build_register_pq_key_message(
         )));
     }
     if is_degenerate_pq_public_key(&pq_key.public_key) {
-        return Err(Error::InvalidArgument(
-            "the public key's t1 part is all zero and would be forgeable".into(),
-        ));
+        return Err(Error::InvalidArgument(WEAK_KEY_STRUCTURE_MESSAGE.into()));
     }
     if classical_key_type_for(classical_public_key, &account)?.is_none() {
         return Err(Error::AddressMismatch(format!(

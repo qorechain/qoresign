@@ -5,6 +5,7 @@
 
 import { toHex, utf8Encode } from "./bytes.js";
 import { QoreSignError } from "./errors.js";
+import { WEAK_KEY_STRUCTURE_MESSAGE } from "./key-structure.js";
 import {
   ALGORITHM_ML_DSA_87,
   classicalKeyTypeFor,
@@ -78,7 +79,7 @@ export function buildRegisterPqKeyMessage(args: {
     throw new QoreSignError("BAD_KEY_LENGTH", `ML-DSA-87 public key must be ${ML_DSA_87_PUBLIC_KEY_LENGTH} bytes`);
   }
   if (isDegeneratePqPublicKey(args.pqKey.publicKey)) {
-    throw new QoreSignError("INVALID_ARGUMENT", "the public key's t1 part is all zero and would be forgeable");
+    throw new QoreSignError("INVALID_ARGUMENT", WEAK_KEY_STRUCTURE_MESSAGE);
   }
   if (!classicalKeyTypeFor(args.classicalPublicKey, account)) {
     throw new QoreSignError("ADDRESS_MISMATCH", `the classical public key does not control ${account}`);

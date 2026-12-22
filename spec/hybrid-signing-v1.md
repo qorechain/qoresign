@@ -76,7 +76,14 @@ The classical signature covers the extension; the ML-DSA-87 signature covers eve
 "qorechain-pqc-pop-v1|" + chain_id + "|" + algorithm_id + "|" + sender + "|" + lowercase_hex(public_key)
 ```
 
-The registration transaction itself is signed with the classical key only. A public key whose `t1` part (bytes 32 onward) is all zero is refused, because its signatures can be forged. Verifiers refuse such a key too: every ML-DSA-87 check (proof of possession, the transaction layer, signed messages and Sign In With QoreChain) returns false for it, whatever the signature.
+The registration transaction itself is signed with the classical key only. A public key whose public vector is not the shape an honest key generation produces is refused (key structure rule version 2, the network's rule). Verifiers refuse such a key too: every ML-DSA-87 check (proof of possession, the transaction layer, signed messages and Sign In With QoreChain) returns false for it, whatever the signature.
+
+The rule, for `pk = rho (32 bytes) || t1`, `t1` = 8 polynomials of 256 coefficients packed as 10-bit little-endian values, 4 per 5 bytes:
+
+- every polynomial has at least 64 coefficients in `[64, 447]` or `[576, 959]` (this includes the version 1 rule, at least 64 in `[64, 959]`, and refuses an all-zero `t1`);
+- the key structure probe does not verify (FIPS 204 Verify, empty context) for the message `qorechain pqc key structure probe v2` (ASCII): `tr = SHAKE256(pk, 64)`, `mu = SHAKE256(tr || 0x00 0x00 || M, 64)`, `c~ = SHAKE256(mu || 1024 zero bytes, 64)`, `z` = 7 x 640 bytes of the group `00 00 08 00 80` repeated, `h` = 83 zero bytes, signature `c~ || z || h` (4627 bytes).
+
+`hasWeakKeyStructure` / `HasWeakKeyStructure` / `has_weak_key_structure` apply the same rule to ML-DSA-65 keys (6 polynomials, band rule only) and ML-KEM-1024 encapsulation keys (`t = NTT^-1(t_hat)` needs at least 64 coefficients per polynomial whose centred value is larger than 208 in absolute value, besides the version 1 rule on `t_hat`). An honest key generation produces a refused key with probability below 1e-62. Shared vectors: `vectors/key-structure-v2.json`.
 
 ## Other lanes
 

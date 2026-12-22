@@ -49,22 +49,15 @@ func VerifyProofOfPossession(chainID, account string, publicKey, proof []byte) (
 	return PqVerify(publicKey, msg, proof), nil
 }
 
-// IsDegeneratePqPublicKey reports a public key whose t1 part is all zero: it
-// can be forged and is refused by the network.
+// IsDegeneratePqPublicKey reports an ML-DSA-87 public key the network
+// refuses: one that fails the key structure rule (see HasWeakKeyStructure),
+// which includes a key whose t1 part is all zero.
 //
 // This is the one key-acceptance predicate: PqVerify (and so every verifier
 // built on it: proof of possession, signed messages, transactions, Sign In
 // With QoreChain) and BuildRegisterPqKeyMessage all call it.
 func IsDegeneratePqPublicKey(publicKey []byte) bool {
-	if len(publicKey) != MLDSA87PublicKeyLength {
-		return false
-	}
-	for _, b := range publicKey[32:] {
-		if b != 0 {
-			return false
-		}
-	}
-	return true
+	return len(publicKey) == MLDSA87PublicKeyLength && HasWeakKeyStructure(AlgorithmMLDSA87, publicKey)
 }
 
 // RegisterPqKeyArgs are the inputs of BuildRegisterPqKeyMessage.
@@ -90,7 +83,7 @@ func BuildRegisterPqKeyMessage(args RegisterPqKeyArgs) (Any, error) {
 		return Any{}, errorf(CodeBadKeyLength, "ML-DSA-87 public key must be %d bytes", MLDSA87PublicKeyLength)
 	}
 	if IsDegeneratePqPublicKey(args.PqKey.PublicKey) {
-		return Any{}, errorf(CodeInvalidArgument, "the public key's t1 part is all zero and would be forgeable")
+		return Any{}, errorf(CodeInvalidArgument, "%s", WeakKeyStructureMessage)
 	}
 	owner, err := ClassicalKeyTypeFor(args.ClassicalPublicKey, acc.Bech32)
 	if err != nil {

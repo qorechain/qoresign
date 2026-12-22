@@ -1,6 +1,6 @@
 [package]
 name = "qorechain-qoresign"
-version = "0.3.1"
+version = "0.3.2"
 edition = "2021"
 license = "Apache-2.0"
 authors = ["QoreChain Association"]
@@ -12,7 +12,7 @@ readme = "README.md"
 keywords = ["qorechain", "ml-dsa", "fips-204", "signing", "secp256k1"]
 categories = ["cryptography", "authentication"]
 # The vector tests read ../../vectors at run time, outside the crate.
-exclude = ["tests/vectors.rs"]
+exclude = ["tests/vectors.rs", "tests/key_structure.rs"]
 
 [lib]
 name = "qoresign"
@@ -24,7 +24,8 @@ default = ["std"]
 std = []
 
 [dependencies]
-qorechain-pqc = "=0.2.5"
+qorechain-pqc = "=0.2.6"
+fips204 = "=0.5.1"
 k256 = { version = "=0.13.4", default-features = false, features = ["ecdsa", "std"] }
 bip32 = { version = "=0.5.3", default-features = false, features = ["secp256k1", "std"] }
 bip39 = { version = "=2.2.2", default-features = false, features = ["std"] }

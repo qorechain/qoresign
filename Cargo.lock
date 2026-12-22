@@ -631,9 +631,9 @@ dependencies = [
 
 [[package]]
 name = "qorechain-pqc"
-version = "0.2.5"
+version = "0.2.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "da53e4e03e834983056eeb3039b45f7e2a1d365672358d9f0f8d69641a95f729"
+checksum = "01a9ebb5ecae229e7c4a2aad1b336557645fae079deb4b5d820cc128b314cb00"
 dependencies = [
  "fips203",
  "fips204",
@@ -642,12 +642,13 @@ dependencies = [
 
 [[package]]
 name = "qorechain-qoresign"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "base64",
  "bech32",
  "bip32",
  "bip39",
+ "fips204",
  "hex",
  "hmac",
  "k256",
@@ -662,7 +663,7 @@ dependencies = [
 
 [[package]]
 name = "qoresign-ffi"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "hex",
  "qorechain-qoresign",

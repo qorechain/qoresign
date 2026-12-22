@@ -8,6 +8,7 @@ import { ripemd160 } from "@noble/hashes/legacy.js";
 import { sha256, sha512 } from "@noble/hashes/sha2.js";
 import { keccak_256, shake256 } from "@noble/hashes/sha3.js";
 import { mldsa87 } from "@qorechain/pqc";
+import { hasWeakKeyStructure } from "./key-structure.js";
 import { bech32 } from "@scure/base";
 import { HDKey } from "@scure/bip32";
 import { mnemonicToSeedSync, validateMnemonic } from "@scure/bip39";
@@ -291,16 +292,15 @@ export function defaultHdPath(index = 0, coinType = 118): string {
 }
 
 /**
- * A public key whose t1 part is all zero can be forged and is refused by the network.
+ * An ML-DSA-87 public key the network refuses: one that fails the key structure
+ * rule (see `hasWeakKeyStructure`), which includes a key whose t1 part is all zero.
  *
  * This is the one key-acceptance predicate: `pqVerify` (and so every verifier
  * built on it: proof of possession, signed messages, transactions, Sign In With
  * QoreChain) and `buildRegisterPqKeyMessage` all call it.
  */
 export function isDegeneratePqPublicKey(publicKey: Uint8Array): boolean {
-  if (publicKey.length !== ML_DSA_87_PUBLIC_KEY_LENGTH) return false;
-  for (let i = 32; i < publicKey.length; i++) if (publicKey[i] !== 0) return false;
-  return true;
+  return publicKey.length === ML_DSA_87_PUBLIC_KEY_LENGTH && hasWeakKeyStructure(ALGORITHM_ML_DSA_87, publicKey);
 }
 
 export { toHex, fromHex };

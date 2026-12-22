@@ -7,6 +7,13 @@
 export { QoreSignError, isQoreSignError, type QoreSignErrorCode } from "./errors.js";
 export { toHex, fromHex, toBase64, fromBase64 } from "./bytes.js";
 export {
+  ALGORITHM_ML_DSA_65,
+  ALGORITHM_ML_KEM_1024,
+  KEY_STRUCTURE_PROBE_MESSAGE,
+  WEAK_KEY_STRUCTURE_MESSAGE,
+  hasWeakKeyStructure,
+} from "./key-structure.js";
+export {
   ACCOUNT_PREFIX,
   ALGORITHM_ML_DSA_87,
   CANONICAL_DERIVATION_DOMAIN,

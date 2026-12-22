@@ -77,9 +77,12 @@ importers:
       '@noble/hashes':
         specifier: 2.4.0
         version: 2.4.0
+      '@noble/post-quantum':
+        specifier: 0.7.1
+        version: 0.7.1
       '@qorechain/pqc':
-        specifier: 0.2.5
-        version: 0.2.5
+        specifier: 0.2.6
+        version: 0.2.6
       '@scure/base':
         specifier: 2.4.0
         version: 2.4.0
@@ -698,8 +701,8 @@ packages:
     peerDependencies:
       viem: ^2.0.0
 
-  '@qorechain/pqc@0.2.5':
-    resolution: {integrity: sha512-G+bGIR3Kt+hJqpSv0cZiwK0EkkmFmPBdd0Pbn79tJTNjgynlSUh61e1amHKL0p3v94yzE65YsqoXt2ks9wqylQ==}
+  '@qorechain/pqc@0.2.6':
+    resolution: {integrity: sha512-XsnIshxxHNml6o7S4Trff6yD3ScZka7LX5CEf8NaD4K91sUsq6a+DcZzIi0HrI/YIFsR3Q3FWCgcqsQ+5Z4DIQ==}
     engines: {node: '>=18'}
 
   '@qorechain/sdk@0.10.0':
@@ -2686,7 +2689,7 @@ snapshots:
     dependencies:
       viem: 2.57.12(typescript@5.9.3)
 
-  '@qorechain/pqc@0.2.5':
+  '@qorechain/pqc@0.2.6':
     dependencies:
       '@noble/hashes': 2.4.0
       '@noble/post-quantum': 0.7.1
@@ -2702,7 +2705,7 @@ snapshots:
       '@noble/curves': 1.9.7
       '@noble/hashes': 1.8.0
       '@qorechain/evm': 0.8.0(viem@2.57.12(typescript@5.9.3))
-      '@qorechain/pqc': 0.2.5
+      '@qorechain/pqc': 0.2.6
       '@scure/base': 1.2.6
       '@scure/bip32': 1.7.0
       '@scure/bip39': 1.6.0
