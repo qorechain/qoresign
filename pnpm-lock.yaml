@@ -72,25 +72,25 @@ importers:
   packages/ts:
     dependencies:
       '@noble/curves':
-        specifier: 2.4.0
+        specifier: ^2.4.0
         version: 2.4.0
       '@noble/hashes':
-        specifier: 2.4.0
+        specifier: ^2.4.0
         version: 2.4.0
       '@noble/post-quantum':
-        specifier: 0.7.1
+        specifier: ^0.7.1
         version: 0.7.1
       '@qorechain/pqc':
         specifier: 0.2.6
         version: 0.2.6
       '@scure/base':
-        specifier: 2.4.0
+        specifier: ^2.4.0
         version: 2.4.0
       '@scure/bip32':
-        specifier: 2.4.0
+        specifier: ^2.4.0
         version: 2.4.0
       '@scure/bip39':
-        specifier: 2.4.0
+        specifier: ^2.4.0
         version: 2.4.0
     devDependencies:
       '@cosmjs/amino':

@@ -2,11 +2,12 @@
 
 All notable changes are listed here. Versions follow [Semantic Versioning](https://semver.org); before 1.0, a minor version may contain breaking changes, which are always called out.
 
-## [0.3.3] - unreleased
+## [0.3.3] - 2026-12-25
 
 ### Changed
 
-- Dependency updates (Rust, Python, Swift, Kotlin and Android). Keys and signatures are unchanged, byte for byte. The TypeScript and Go packages change only their version number.
+- Dependency updates (Rust, Python, Swift, Kotlin and Android). Keys and signatures are unchanged, byte for byte.
+- The Rust crate and the TypeScript package now state the lowest version of each dependency they work with (Cargo default requirements such as `0.5.2`, npm ranges such as `^2.4.0`) instead of one exact version, so applications can take newer compatible releases of those libraries without waiting for a QoreSign release. The committed `Cargo.lock` and `pnpm-lock.yaml` still fix the versions that our own builds and tests use. The TypeScript dependency on `@qorechain/pqc` stays exact. The Go module changes only its version number.
 
 ## [0.3.2] - 2026-12-22
 
