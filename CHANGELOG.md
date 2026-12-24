@@ -2,6 +2,12 @@
 
 All notable changes are listed here. Versions follow [Semantic Versioning](https://semver.org); before 1.0, a minor version may contain breaking changes, which are always called out.
 
+## [0.3.3] - unreleased
+
+### Changed
+
+- Dependency updates (Rust, Python, Swift, Kotlin and Android). Keys and signatures are unchanged, byte for byte. The TypeScript and Go packages change only their version number.
+
 ## [0.3.2] - 2026-12-22
 
 ### Behaviour changes

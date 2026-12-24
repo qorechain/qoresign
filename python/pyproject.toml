@@ -5,7 +5,7 @@ build-backend = "maturin"
 
 [project]
 name = "qorechain-qoresign"
-version = "0.3.2"
+version = "0.3.3"
 description = "Hybrid secp256k1 + ML-DSA-87 (FIPS 204) signing, verification and Sign In With QoreChain."
 readme = "README.md"
 requires-python = ">=3.9"

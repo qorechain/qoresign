@@ -27,7 +27,7 @@ plugins {
 }
 
 group = "io.github.qorechain"
-version = "0.3.2"
+version = "0.3.3"
 
 val jnaVersion = "5.19.1"
 
