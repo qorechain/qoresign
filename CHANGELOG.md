@@ -2,7 +2,7 @@
 
 All notable changes are listed here. Versions follow [Semantic Versioning](https://semver.org); before 1.0, a minor version may contain breaking changes, which are always called out.
 
-## [0.3.3] - 2026-12-25
+## [0.3.3] - 2026-12-24
 
 ### Changed
 
